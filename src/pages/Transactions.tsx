@@ -1,0 +1,261 @@
+import { useMemo, useRef, useState } from 'react';
+import { useStore } from '../store';
+import { Transaction } from '../types';
+import { categoryLabel, guessCategory } from '../data/categories';
+import { shortDate, uid, yen } from '../lib/format';
+import { parseCsv, ParsedRow, readFileText } from '../lib/csv';
+import { Sheet } from '../components/Sheet';
+import { TransactionForm } from '../components/TransactionForm';
+import { YearSelect } from '../components/YearSelect';
+
+type Filter = 'all' | 'income' | 'expense' | 'pending' | 'private';
+type AmountMode = 'sign' | 'expense' | 'income';
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: 'all', label: 'すべて' },
+  { id: 'income', label: '収入' },
+  { id: 'expense', label: '支出' },
+  { id: 'pending', label: '未仕分け' },
+  { id: 'private', label: '対象外' },
+];
+
+export function Transactions() {
+  const { state, actions } = useStore();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [importRows, setImportRows] = useState<ParsedRow[] | null>(null);
+  const [amountMode, setAmountMode] = useState<AmountMode>('sign');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return state.transactions
+      .filter((t) => t.date.startsWith(`${state.year}-`))
+      .filter((t) => {
+        if (filter === 'income') return t.type === 'income';
+        if (filter === 'expense') return t.type === 'expense';
+        if (filter === 'pending') return t.status === 'pending';
+        if (filter === 'private') return t.status === 'private';
+        return true;
+      })
+      .filter((t) => !q || t.description.toLowerCase().includes(q) || (t.memo ?? '').toLowerCase().includes(q))
+      .sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : b.date.localeCompare(a.date)));
+  }, [state.transactions, state.year, filter, query]);
+
+  const groups = useMemo(() => {
+    const map = new Map<string, Transaction[]>();
+    for (const t of list) {
+      const key = t.date.slice(0, 7);
+      const arr = map.get(key) ?? [];
+      arr.push(t);
+      map.set(key, arr);
+    }
+    return [...map.entries()];
+  }, [list]);
+
+  const onCsvFile = async (file: File) => {
+    try {
+      const text = await readFileText(file);
+      const rows = parseCsv(text);
+      if (rows.length === 0) {
+        alert('CSVから取引を読み取れませんでした。「日付・摘要・金額」を含むCSVを指定してください。');
+        return;
+      }
+      setImportRows(rows);
+    } catch {
+      alert('ファイルの読み込みに失敗しました。');
+    }
+  };
+
+  const confirmImport = () => {
+    if (!importRows) return;
+    const txs: Transaction[] = importRows.map((r) => {
+      const isIncome = amountMode === 'income' || (amountMode === 'sign' && r.amount > 0);
+      const type = isIncome ? ('income' as const) : ('expense' as const);
+      return {
+        id: uid(),
+        date: r.date,
+        description: r.description,
+        amount: Math.abs(r.amount),
+        type,
+        category: guessCategory(r.description, type),
+        status: 'pending' as const,
+        businessRatio: 100,
+        createdAt: Date.now(),
+      };
+    });
+    actions.addTxs(txs);
+    setImportRows(null);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <h1>取引</h1>
+        <YearSelect />
+      </header>
+
+      <div className="toolbar">
+        <button className="btn primary small" onClick={() => setAdding(true)}>
+          ＋ 追加
+        </button>
+        <button className="btn ghost small" onClick={() => fileRef.current?.click()}>
+          CSV取込
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void onCsvFile(f);
+          }}
+        />
+        <input
+          className="search"
+          type="search"
+          placeholder="摘要を検索"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+
+      <div className="chips">
+        {FILTERS.map((f) => (
+          <button key={f.id} className={`chip ${filter === f.id ? 'on' : ''}`} onClick={() => setFilter(f.id)}>
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      {groups.length === 0 && (
+        <div className="card empty-list">
+          <p>{state.year}年の取引はまだありません。「＋ 追加」または「CSV取込」から登録してください。</p>
+        </div>
+      )}
+
+      {groups.map(([month, txs]) => (
+        <section key={month} className="month-group">
+          <h3 className="month-label">
+            {Number(month.slice(5, 7))}月
+            <span className="month-sum">{txs.length}件</span>
+          </h3>
+          <div className="card list-card">
+            {txs.map((t) => (
+              <button key={t.id} className="row" onClick={() => setEditing(t)}>
+                <span className="row-date">{shortDate(t.date)}</span>
+                <span className="row-main">
+                  <span className="row-desc">{t.description}</span>
+                  <span className="row-chips">
+                    {t.status === 'business' && <em className="chip tiny">{categoryLabel(t.category)}</em>}
+                    {t.status === 'pending' && <em className="chip tiny warn">未仕分け</em>}
+                    {t.status === 'private' && <em className="chip tiny mute">対象外</em>}
+                    {t.type === 'expense' && t.status === 'business' && t.businessRatio < 100 && (
+                      <em className="chip tiny">按分{t.businessRatio}%</em>
+                    )}
+                  </span>
+                </span>
+                <span className={`row-amount ${t.type === 'income' ? 'pos' : 'neg'}`}>
+                  {t.type === 'income' ? '+' : '−'}
+                  {yen(t.amount)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      {adding && (
+        <Sheet title="取引を追加" onClose={() => setAdding(false)}>
+          <TransactionForm
+            onSave={(tx) => {
+              actions.addTxs([tx]);
+              setAdding(false);
+            }}
+            onClose={() => setAdding(false)}
+          />
+        </Sheet>
+      )}
+
+      {editing && (
+        <Sheet title="取引を編集" onClose={() => setEditing(null)}>
+          <TransactionForm
+            initial={editing}
+            onSave={(tx) => {
+              actions.updateTx(tx);
+              setEditing(null);
+            }}
+            onDelete={() => {
+              if (confirm('この取引を削除しますか?')) {
+                actions.removeTx(editing.id);
+                setEditing(null);
+              }
+            }}
+            onClose={() => setEditing(null)}
+          />
+        </Sheet>
+      )}
+
+      {importRows && (
+        <Sheet title={`CSV取込(${importRows.length}件)`} onClose={() => setImportRows(null)}>
+          <div className="import-box">
+            <p className="help">
+              読み取った取引は<strong>未仕分け</strong>として追加され、スワイプで仕分けできます。
+            </p>
+            <div className="field">
+              <span>金額の扱い</span>
+              <div className="radio-col">
+                <label>
+                  <input
+                    type="radio"
+                    checked={amountMode === 'sign'}
+                    onChange={() => setAmountMode('sign')}
+                  />
+                  マイナス=支出 / プラス=収入(銀行明細など)
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    checked={amountMode === 'expense'}
+                    onChange={() => setAmountMode('expense')}
+                  />
+                  すべて支出(クレジットカード明細など)
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    checked={amountMode === 'income'}
+                    onChange={() => setAmountMode('income')}
+                  />
+                  すべて収入(売上一覧など)
+                </label>
+              </div>
+            </div>
+            <div className="import-preview">
+              {importRows.slice(0, 5).map((r, i) => (
+                <div key={i} className="import-row">
+                  <span>{r.date}</span>
+                  <span className="import-desc">{r.description}</span>
+                  <span>{yen(r.amount)}</span>
+                </div>
+              ))}
+              {importRows.length > 5 && <p className="help">…ほか {importRows.length - 5} 件</p>}
+            </div>
+            <div className="form-actions">
+              <button className="btn ghost" onClick={() => setImportRows(null)}>
+                キャンセル
+              </button>
+              <button className="btn primary" onClick={confirmImport}>
+                {importRows.length}件を取り込む
+              </button>
+            </div>
+          </div>
+        </Sheet>
+      )}
+    </div>
+  );
+}
