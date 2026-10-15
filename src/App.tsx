@@ -19,12 +19,17 @@ const TABS: { id: Tab; label: string; icon: (p: { size?: number }) => JSX.Elemen
 
 export function App() {
   const [tab, setTab] = useState<Tab>('home');
-  const { state } = useStore();
+  const { state, saveFailed } = useStore();
   const pending = state.transactions.filter((t) => t.status === 'pending').length;
 
   return (
     <div className="app">
       <main className="main">
+        {saveFailed && (
+          <p className="warn-box save-failed no-print">
+            データをこの端末に保存できませんでした(空き容量不足など)。このまま閉じると変更が失われるため、「設定」からバックアップを書き出してください。
+          </p>
+        )}
         {tab === 'home' && <Home onNavigate={setTab} />}
         {tab === 'swipe' && <Swipe onNavigate={setTab} />}
         {tab === 'tx' && <Transactions />}

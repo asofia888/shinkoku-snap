@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Transaction } from '../types';
 import { categoriesOf, guessCategory } from '../data/categories';
 import { fullDate, yen } from '../lib/format';
+import { ASSET_THRESHOLD } from '../lib/tax';
 
 interface SwipeDeckProps {
   deck: Transaction[];
@@ -123,6 +124,11 @@ export function SwipeDeck({ deck, onDecide, canUndo, onUndo }: SwipeDeckProps) {
                     ))}
                   </select>
                 </div>
+                {t.type === 'expense' && t.amount >= ASSET_THRESHOLD && !t.asset && (
+                  <div className="scard-note">
+                    10万円以上の機材は減価償却が必要な場合あり。計上後に「取引」で設定できます
+                  </div>
+                )}
                 <div className="scard-hint">
                   <span>← 対象外</span>
                   <span>{rightLabel(t)}にする →</span>

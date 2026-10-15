@@ -13,9 +13,13 @@ export function fullDate(iso: string): string {
   return `${y}年${Number(m)}月${Number(d)}日`;
 }
 
-export function todayIso(): string {
-  const d = new Date();
+/** 端末のタイムゾーンでの YYYY-MM-DD */
+export function isoDate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function todayIso(): string {
+  return isoDate(new Date());
 }
 
 export function uid(): string {

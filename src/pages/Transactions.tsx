@@ -1,15 +1,20 @@
 import { useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
-import { Transaction } from '../types';
+import { assetLabel, Transaction, TxType } from '../types';
 import { categoryLabel, guessCategory } from '../data/categories';
 import { shortDate, uid, yen } from '../lib/format';
-import { parseCsv, ParsedRow, readFileText } from '../lib/csv';
+import { excludeDuplicates, parseCsv, ParsedRow, readFileText } from '../lib/csv';
+import { aiCategorize } from '../lib/categorize';
 import { Sheet } from '../components/Sheet';
 import { TransactionForm } from '../components/TransactionForm';
 import { YearSelect } from '../components/YearSelect';
 
 type Filter = 'all' | 'income' | 'expense' | 'pending' | 'private';
 type AmountMode = 'sign' | 'expense' | 'income';
+
+function rowType(r: ParsedRow, mode: AmountMode): TxType {
+  return mode === 'income' || (mode === 'sign' && r.amount > 0) ? 'income' : 'expense';
+}
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'すべて' },
@@ -27,6 +32,7 @@ export function Transactions() {
   const [adding, setAdding] = useState(false);
   const [importRows, setImportRows] = useState<ParsedRow[] | null>(null);
   const [amountMode, setAmountMode] = useState<AmountMode>('sign');
+  const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const list = useMemo(() => {
@@ -63,29 +69,46 @@ export function Transactions() {
         alert('CSVから取引を読み取れませんでした。「日付・摘要・金額」を含むCSVを指定してください。');
         return;
       }
+      // マイナスの金額がない明細(クレジットカードなど)は、既定で「すべて支出」として扱う
+      setAmountMode(rows.some((r) => r.amount < 0) ? 'sign' : 'expense');
       setImportRows(rows);
     } catch {
       alert('ファイルの読み込みに失敗しました。');
     }
   };
 
-  const confirmImport = () => {
-    if (!importRows) return;
-    const txs: Transaction[] = importRows.map((r) => {
-      const isIncome = amountMode === 'income' || (amountMode === 'sign' && r.amount > 0);
-      const type = isIncome ? ('income' as const) : ('expense' as const);
-      return {
-        id: uid(),
-        date: r.date,
-        description: r.description,
-        amount: Math.abs(r.amount),
-        type,
-        category: guessCategory(r.description, type),
-        status: 'pending' as const,
-        businessRatio: 100,
-        createdAt: Date.now(),
-      };
-    });
+  const importPlan = useMemo(
+    () => (importRows ? excludeDuplicates(importRows, state.transactions) : null),
+    [importRows, state.transactions],
+  );
+
+  const confirmImport = async () => {
+    if (!importPlan || importPlan.fresh.length === 0 || importing) return;
+    const typed = importPlan.fresh.map((r) => ({ r, type: rowType(r, amountMode) }));
+
+    let categories: string[];
+    if (state.settings.aiCategorization) {
+      setImporting(true);
+      try {
+        categories = await aiCategorize(typed.map(({ r, type }) => ({ description: r.description, type })));
+      } finally {
+        setImporting(false);
+      }
+    } else {
+      categories = typed.map(({ r, type }) => guessCategory(r.description, type));
+    }
+
+    const txs: Transaction[] = typed.map(({ r, type }, i) => ({
+      id: uid(),
+      date: r.date,
+      description: r.description,
+      amount: Math.abs(r.amount),
+      type,
+      category: categories[i],
+      status: 'pending' as const,
+      businessRatio: 100,
+      createdAt: Date.now(),
+    }));
     actions.addTxs(txs);
     setImportRows(null);
     if (fileRef.current) fileRef.current.value = '';
@@ -152,6 +175,9 @@ export function Transactions() {
                   <span className="row-desc">{t.description}</span>
                   <span className="row-chips">
                     {t.status === 'business' && <em className="chip tiny">{categoryLabel(t.category)}</em>}
+                    {t.status === 'business' && t.asset && (
+                      <em className="chip tiny">{assetLabel(t.asset)}</em>
+                    )}
                     {t.status === 'pending' && <em className="chip tiny warn">未仕分け</em>}
                     {t.status === 'private' && <em className="chip tiny mute">対象外</em>}
                     {t.type === 'expense' && t.status === 'business' && t.businessRatio < 100 && (
@@ -206,8 +232,11 @@ export function Transactions() {
             <p className="help">
               読み取った取引は<strong>未仕分け</strong>として追加され、スワイプで仕分けできます。
             </p>
+            {state.settings.aiCategorization && (
+              <p className="help">AIで勘定科目を自動判定してから取り込みます。</p>
+            )}
             <div className="field">
-              <span>金額の扱い</span>
+              <span>金額の扱い(明細の内容から自動で選んでいます。下のプレビューで収入/支出を確認してください)</span>
               <div className="radio-col">
                 <label>
                   <input
@@ -235,22 +264,41 @@ export function Transactions() {
                 </label>
               </div>
             </div>
-            <div className="import-preview">
-              {importRows.slice(0, 5).map((r, i) => (
-                <div key={i} className="import-row">
-                  <span>{r.date}</span>
-                  <span className="import-desc">{r.description}</span>
-                  <span>{yen(r.amount)}</span>
-                </div>
-              ))}
-              {importRows.length > 5 && <p className="help">…ほか {importRows.length - 5} 件</p>}
-            </div>
+            {importPlan && importPlan.duplicates > 0 && (
+              <p className="warn-box">
+                {importPlan.fresh.length === 0
+                  ? 'すべて登録済みの取引です。二重計上を防ぐため取り込みません。'
+                  : `うち${importPlan.duplicates}件は登録済みの取引と同じ内容(日付・金額・摘要が一致)のため、二重計上を防ぐために取り込みません。`}
+              </p>
+            )}
+            {importPlan && importPlan.fresh.length > 0 && (
+              <div className="import-preview">
+                {importPlan.fresh.slice(0, 5).map((r, i) => {
+                  const income = rowType(r, amountMode) === 'income';
+                  return (
+                    <div key={i} className="import-row">
+                      <span>{r.date}</span>
+                      <span className="import-desc">{r.description}</span>
+                      <span className={income ? 'pos' : 'neg'}>
+                        {income ? '収入 +' : '支出 −'}
+                        {yen(Math.abs(r.amount))}
+                      </span>
+                    </div>
+                  );
+                })}
+                {importPlan.fresh.length > 5 && <p className="help">…ほか {importPlan.fresh.length - 5} 件</p>}
+              </div>
+            )}
             <div className="form-actions">
-              <button className="btn ghost" onClick={() => setImportRows(null)}>
+              <button className="btn ghost" onClick={() => setImportRows(null)} disabled={importing}>
                 キャンセル
               </button>
-              <button className="btn primary" onClick={confirmImport}>
-                {importRows.length}件を取り込む
+              <button
+                className="btn primary"
+                onClick={() => void confirmImport()}
+                disabled={importing || !importPlan || importPlan.fresh.length === 0}
+              >
+                {importing ? 'AI判定中…' : `${importPlan?.fresh.length ?? 0}件を取り込む`}
               </button>
             </div>
           </div>

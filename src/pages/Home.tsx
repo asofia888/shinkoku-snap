@@ -1,23 +1,29 @@
 import { useMemo } from 'react';
 import { useStore } from '../store';
 import { computeTax } from '../lib/tax';
+import { computeConsumptionTax } from '../lib/consumptionTax';
+import { backupReminder, downloadBackup } from '../lib/backup';
 import { yen } from '../lib/format';
 import { BarChart } from '../components/BarChart';
 import { YearSelect } from '../components/YearSelect';
-import { FILING_LABEL } from '../types';
 
 interface HomeProps {
   onNavigate: (tab: 'swipe' | 'tx' | 'report' | 'settings') => void;
 }
 
 export function Home({ onNavigate }: HomeProps) {
-  const { state } = useStore();
+  const { state, actions, backup } = useStore();
   const calc = useMemo(
     () => computeTax(state.transactions, state.settings, state.year),
     [state.transactions, state.settings, state.year],
   );
+  const ct = useMemo(
+    () => computeConsumptionTax(state.transactions, state.settings, state.year),
+    [state.transactions, state.settings, state.year],
+  );
   const pending = state.transactions.filter((t) => t.status === 'pending').length;
   const empty = state.transactions.length === 0;
+  const remind = backupReminder(backup, !empty);
 
   // 確定申告期限(翌年3月15日)までの日数
   const deadline = new Date(state.year + 1, 2, 15);
@@ -37,6 +43,9 @@ export function Home({ onNavigate }: HomeProps) {
           <h2>ようこそ 👋</h2>
           <p>
             スワイプで経費を仕分けして、確定申告の数字を自動計算するアプリです。まずは取引を追加するか、設定からサンプルデータを読み込んでみてください。
+          </p>
+          <p>
+            申告区分は<strong>白色申告</strong>になっています。青色申告の承認を受けている場合は、「設定」で申告区分を変更してください。
           </p>
           <div className="welcome-actions">
             <button className="btn primary" onClick={() => onNavigate('tx')}>
@@ -60,6 +69,24 @@ export function Home({ onNavigate }: HomeProps) {
         </button>
       )}
 
+      {remind && (
+        <div className="card backup-remind">
+          <p>
+            <strong>{remind}</strong>
+            データはこの端末のブラウザにだけ保存されています。端末の故障やブラウザのデータ削除に備えて、バックアップを書き出しておきましょう。
+          </p>
+          <button
+            className="btn ghost small"
+            onClick={() => {
+              downloadBackup(state);
+              actions.markBackedUp();
+            }}
+          >
+            バックアップを書き出す
+          </button>
+        </div>
+      )}
+
       <div className="stat-grid">
         <div className="card stat">
           <span className="stat-label">売上</span>
@@ -70,7 +97,9 @@ export function Home({ onNavigate }: HomeProps) {
           <strong className="neg">{yen(calc.expenseTotal)}</strong>
         </div>
         <div className="card stat wide">
-          <span className="stat-label">事業所得({FILING_LABEL[state.settings.filingType]}適用後)</span>
+          <span className="stat-label">
+            事業所得{calc.blueDeduction > 0 && `(青色申告特別控除${yen(calc.blueDeduction)}適用後)`}
+          </span>
           <strong>{yen(calc.businessIncome)}</strong>
         </div>
       </div>
@@ -85,6 +114,7 @@ export function Home({ onNavigate }: HomeProps) {
           </span>
           <span>住民税(概算) {yen(calc.residentTax)}</span>
           {calc.businessTax > 0 && <span>個人事業税(概算) {yen(calc.businessTax)}</span>}
+          {ct.method && <span>消費税(概算) {yen(ct.total)}</span>}
         </div>
         <button className="tax-card-link" onClick={() => onNavigate('report')}>
           計算の内訳を見る →

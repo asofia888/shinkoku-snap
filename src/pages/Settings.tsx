@@ -1,48 +1,41 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { sanitizeState, useStore } from '../store';
-import { DEFAULT_SETTINGS, FILING_LABEL, FilingType } from '../types';
+import { DEFAULT_SETTINGS, FILING_LABEL, FILING_TYPES, FilingType } from '../types';
 import { makeDemoData } from '../lib/demo';
-import { downloadText, readFileText } from '../lib/csv';
-
-const FILING_TYPES: FilingType[] = ['blue65', 'blue55', 'blue10', 'white'];
+import { readFileText } from '../lib/csv';
+import { downloadBackup } from '../lib/backup';
+import { fullDate, isoDate } from '../lib/format';
+import {
+  blueDeductionLimit,
+  businessRevenueOf,
+  computeTax,
+  dependentIncomeLimit,
+  specificRelativeDeduction,
+} from '../lib/tax';
+import { SIMPLIFIED_TYPES } from '../lib/consumptionTax';
+import { NumField } from '../components/NumField';
+import { BalanceFields } from '../components/BalanceFields';
 
 const FILING_HELP: Record<FilingType, string> = {
-  blue65: '複式簿記+e-Tax申告(または電子帳簿保存)',
-  blue55: '複式簿記で紙申告',
-  blue10: '簡易簿記',
-  white: '青色申告の承認を受けていない場合',
+  blue75:
+    'e-Taxで提出し、仕訳帳・総勘定元帳を優良な電子帳簿として保存している場合(2027年分からは請求書等のデータ保存でも可)',
+  blue65: '複式簿記で記帳し、e-Taxで提出する場合。このアプリの仕訳帳・総勘定元帳・貸借対照表を使えます',
+  blue55: '複式簿記で記帳し、確定申告書を紙で提出する場合(2027年分からは10万円控除)',
+  blue10: '簡易簿記(収支の記録だけ)の場合。2027年分からは、2年前の収入が1,000万円を超えると控除なし',
+  white: '青色申告承認申請書を提出していない場合はこちら(わからなければこちら)',
 };
 
-interface NumFieldProps {
-  label: string;
-  help?: string;
-  value: number;
-  onChange: (v: number) => void;
-}
-
-function NumField({ label, help, value, onChange }: NumFieldProps) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        type="number"
-        inputMode="numeric"
-        min={0}
-        value={value === 0 ? '' : value}
-        placeholder="0"
-        onChange={(e) => {
-          const n = Math.round(Number(e.target.value));
-          onChange(Number.isFinite(n) && n > 0 ? n : 0);
-        }}
-      />
-      {help && <small className="help">{help}</small>}
-    </label>
-  );
-}
-
 export function Settings() {
-  const { state, actions } = useStore();
+  const { state, actions, backup } = useStore();
   const s = state.settings;
+  const limitMan = dependentIncomeLimit(state.year) / 10_000;
+  // 所得の上限に相当する給与収入(給与だけの場合)
+  const salaryLimitMan = state.year >= 2026 ? 136 : state.year === 2025 ? 123 : 103;
+  const calc = useMemo(() => computeTax(state.transactions, s, state.year), [state.transactions, s, state.year]);
+  const spouseItem = calc.deductionItems.find((d) => d.label === '配偶者控除' || d.label === '配偶者特別控除');
+  const prior2Revenue = businessRevenueOf(state.transactions, state.year - 2);
+  const relatives = s.specificRelativeIncomes;
+  const setRelatives = (list: number[]) => actions.patchSettings({ specificRelativeIncomes: list });
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadDemo = () => {
@@ -54,12 +47,10 @@ export function Settings() {
   };
 
   const exportJson = () => {
-    downloadText(
-      `shinkoku-snap-backup-${new Date().toISOString().slice(0, 10)}.json`,
-      JSON.stringify({ ...state, exportedAt: new Date().toISOString() }, null, 2),
-      'application/json',
-    );
+    downloadBackup(state);
+    actions.markBackedUp();
   };
+
 
   const importJson = async (file: File) => {
     try {
@@ -105,6 +96,7 @@ export function Settings() {
               />
               <span>
                 {FILING_LABEL[ft]}
+                {ft !== 'white' && `・${blueDeductionLimit(ft, state.year, prior2Revenue) / 10_000}万円控除`}
                 <small>{FILING_HELP[ft]}</small>
               </span>
             </label>
@@ -113,10 +105,76 @@ export function Settings() {
       </div>
 
       <div className="card">
+        <h3>給与収入(会社員の副業・掛け持ちの場合)</h3>
+        <p className="help">
+          会社などから給与を受け取っている場合は、源泉徴収票の金額を入力してください。事業の所得と合算して税額を計算します。
+        </p>
+        <NumField
+          label="給与の支払金額(円)"
+          help="源泉徴収票の「支払金額」。勤務先が複数ある場合は合計"
+          value={s.salaryRevenue}
+          onChange={(v) => actions.patchSettings({ salaryRevenue: v })}
+        />
+        <NumField
+          label="給与の源泉徴収税額(円)"
+          help="源泉徴収票の「源泉徴収税額」"
+          value={s.salaryWithholding}
+          onChange={(v) => actions.patchSettings({ salaryWithholding: v })}
+        />
+      </div>
+
+      <div className="card">
+        <h3>その他の所得</h3>
+        <p className="help">該当するものだけ入力してください。</p>
+        <NumField
+          label="不動産所得の収入金額(円)"
+          help="家賃・駐車場代などの収入"
+          value={s.realEstateRevenue}
+          onChange={(v) => actions.patchSettings({ realEstateRevenue: v })}
+        />
+        <NumField
+          label="不動産所得の必要経費(円)"
+          help="減価償却費・管理費・借入金の利子など。赤字は事業・給与の所得から差し引きます(土地を買うための借入金の利子分を除く)"
+          value={s.realEstateExpenses}
+          onChange={(v) => actions.patchSettings({ realEstateExpenses: v })}
+        />
+        <NumField
+          label="雑所得の収入金額(円)"
+          help="事業といえない副業・原稿料・暗号資産の売却益など(公的年金は対象外)"
+          value={s.miscRevenue}
+          onChange={(v) => actions.patchSettings({ miscRevenue: v })}
+        />
+        <NumField
+          label="雑所得の必要経費(円)"
+          help="赤字になっても、他の所得からは差し引けません"
+          value={s.miscExpenses}
+          onChange={(v) => actions.patchSettings({ miscExpenses: v })}
+        />
+        <NumField
+          label="上場株式等の譲渡所得等(円・損失はマイナス)"
+          help="特定口座年間取引報告書の譲渡の「差引金額」。源泉徴収ありの特定口座は申告しなくても構いませんが、損失を配当と相殺したり複数の口座を通算したりする場合に入力します。申告すると合計所得金額が増え、配偶者控除などに影響することがあります"
+          value={s.stockGains}
+          onChange={(v) => actions.patchSettings({ stockGains: v })}
+          allowNegative
+        />
+        <NumField
+          label="上場株式等の配当所得(分離課税で申告する額・円)"
+          value={s.stockDividends}
+          onChange={(v) => actions.patchSettings({ stockDividends: v })}
+        />
+        <NumField
+          label="上場株式等で源泉徴収された所得税(円)"
+          help="年間取引報告書の「源泉徴収税額(所得税)」。住民税分は含めません"
+          value={s.stockWithheld}
+          onChange={(v) => actions.patchSettings({ stockWithheld: v })}
+        />
+      </div>
+
+      <div className="card">
         <h3>所得控除など</h3>
         <NumField
           label="社会保険料控除(円)"
-          help="国民年金・国民健康保険などの年間支払額"
+          help="国民年金・国民健康保険などの年間支払額。会社員は源泉徴収票の「社会保険料等の金額」も合算"
           value={s.socialInsurance}
           onChange={(v) => actions.patchSettings({ socialInsurance: v })}
         />
@@ -128,7 +186,7 @@ export function Settings() {
         />
         <NumField
           label="生命保険料控除(円)"
-          help="計算済みの控除額を入力(最大12万円)"
+          help="計算済みの控除額を入力(最大12万円)。会社員は源泉徴収票の「生命保険料の控除額」も合算"
           value={s.lifeInsurance}
           onChange={(v) => actions.patchSettings({ lifeInsurance: v })}
         />
@@ -150,21 +208,95 @@ export function Settings() {
             checked={s.spouse}
             onChange={(e) => actions.patchSettings({ spouse: e.target.checked })}
           />
-          <span>配偶者控除を受ける(配偶者の所得が58万円以下)</span>
+          <span>配偶者がいる(生計を一にしている)</span>
         </label>
+        {s.spouse && (
+          <>
+            <NumField
+              label="配偶者の合計所得金額(円)"
+              help={`給与(パート)だけなら給与収入から給与所得控除を引いた額。${state.year}年分は給与収入${salaryLimitMan}万円以下なら所得${limitMan}万円以下で配偶者控除、所得133万円以下なら配偶者特別控除の対象です。事業専従者として給与を受けている配偶者は対象外です。`}
+              value={s.spouseIncome}
+              onChange={(v) => actions.patchSettings({ spouseIncome: v })}
+            />
+            <label className="field check">
+              <input
+                type="checkbox"
+                checked={s.spouseElderly}
+                onChange={(e) => actions.patchSettings({ spouseElderly: e.target.checked })}
+              />
+              <span>配偶者が70歳以上({state.year}年12月31日時点)</span>
+            </label>
+            <p className="help">
+              {spouseItem
+                ? `→ ${spouseItem.label} ${spouseItem.amount.toLocaleString('ja-JP')}円が適用されます`
+                : '→ 配偶者またはご本人の所得が上限を超えるため、配偶者控除・配偶者特別控除は受けられません'}
+            </p>
+          </>
+        )}
         <NumField
-          label="扶養親族の人数(16歳以上)"
+          label="一般の扶養親族の人数(16〜18歳・23〜69歳)"
+          help={`年齢は${state.year}年12月31日時点。${state.year}年分は合計所得が${limitMan}万円以下(給与だけなら給与収入${salaryLimitMan}万円以下)の親族が対象`}
           value={s.dependents}
           onChange={(v) => actions.patchSettings({ dependents: v })}
         />
         <NumField
-          label="特定扶養親族の人数(19〜23歳)"
+          label="特定扶養親族の人数(19〜22歳)"
           value={s.dependentsSpecial}
           onChange={(v) => actions.patchSettings({ dependentsSpecial: v })}
         />
+        {state.year >= 2025 && (
+          <div className="field">
+            <span>特定親族(19〜22歳で、合計所得が{limitMan}万円超123万円以下の親族)の合計所得金額</span>
+            {relatives.map((inc, i) => (
+              <div key={i} className="ratio-row">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={inc === 0 ? '' : inc}
+                  placeholder="0"
+                  aria-label={`特定親族${i + 1}人目の合計所得金額`}
+                  onChange={(e) => {
+                    const n = Math.round(Number(e.target.value));
+                    setRelatives(relatives.map((x, j) => (j === i ? (Number.isFinite(n) && n > 0 ? n : 0) : x)));
+                  }}
+                />
+                <small className="relative-result">
+                  {specificRelativeDeduction(state.year, inc) > 0
+                    ? `控除 ${specificRelativeDeduction(state.year, inc).toLocaleString('ja-JP')}円`
+                    : inc <= dependentIncomeLimit(state.year)
+                      ? '特定扶養親族へ'
+                      : '対象外'}
+                </small>
+                <button type="button" className="mini-btn" onClick={() => setRelatives(relatives.filter((_, j) => j !== i))}>
+                  削除
+                </button>
+              </div>
+            ))}
+            {relatives.length < 10 && (
+              <button type="button" className="mini-btn add-btn" onClick={() => setRelatives([...relatives, 0])}>
+                ＋ 特定親族を追加
+              </button>
+            )}
+            <small className="help">
+              給与(アルバイト)だけなら給与収入から給与所得控除を引いた額(給与収入{salaryLimitMan}万円超〜{state.year >= 2026 ? 197 : 188}
+              万円以下が対象)。所得が{limitMan}万円以下の場合は上の「特定扶養親族」に数えてください。
+            </small>
+          </div>
+        )}
+        <NumField
+          label="老人扶養親族の人数(70歳以上・同居老親等以外)"
+          value={s.dependentsElderly}
+          onChange={(v) => actions.patchSettings({ dependentsElderly: v })}
+        />
+        <NumField
+          label="同居老親等の人数(70歳以上の父母・祖父母で同居)"
+          value={s.dependentsElderlyCohabiting}
+          onChange={(v) => actions.patchSettings({ dependentsElderlyCohabiting: v })}
+        />
         <NumField
           label="その他の所得控除(円)"
-          help="寡婦・ひとり親・障害者控除などの合計"
+          help="寡婦・ひとり親・障害者・勤労学生控除などの合計"
           value={s.otherDeductions}
           onChange={(v) => actions.patchSettings({ otherDeductions: v })}
         />
@@ -173,11 +305,110 @@ export function Settings() {
       <div className="card">
         <h3>源泉徴収</h3>
         <NumField
-          label="源泉徴収税額の合計(円)"
+          label="報酬の源泉徴収税額の合計(円)"
           help="支払調書・支払明細に記載された源泉徴収税額(報酬の10.21%など)"
           value={s.withholding}
           onChange={(v) => actions.patchSettings({ withholding: v })}
         />
+      </div>
+
+      <div className="card">
+        <h3>消費税(インボイス)</h3>
+        <label className="field check">
+          <input
+            type="checkbox"
+            checked={s.ctTaxable}
+            onChange={(e) => actions.patchSettings({ ctTaxable: e.target.checked })}
+          />
+          <span>消費税の課税事業者である(インボイス登録している、または2年前の売上が1,000万円超)</span>
+        </label>
+        {s.ctTaxable && (
+          <div className="radio-col">
+            <label className={`filing-option ${s.ctMethod === 'special' ? 'on' : ''}`}>
+              <input
+                type="radio"
+                name="ct-method"
+                checked={s.ctMethod === 'special'}
+                onChange={() => actions.patchSettings({ ctMethod: 'special' })}
+              />
+              <span>
+                2割特例・3割特例
+                <small>
+                  インボイス登録をきっかけに課税事業者になった個人事業者向け。売上の消費税の2割(2026年分まで)・3割(2027・2028年分)を納めます
+                </small>
+              </span>
+            </label>
+            <label className={`filing-option ${s.ctMethod === 'simplified' ? 'on' : ''}`}>
+              <input
+                type="radio"
+                name="ct-method"
+                checked={s.ctMethod === 'simplified'}
+                onChange={() => actions.patchSettings({ ctMethod: 'simplified' })}
+              />
+              <span>
+                簡易課税
+                <small>事前に「簡易課税制度選択届出書」の提出が必要。売上の消費税に業種ごとのみなし仕入率を掛けて計算します</small>
+              </span>
+            </label>
+            {s.ctMethod === 'simplified' && (
+              <label className="field">
+                <span>事業区分</span>
+                <select
+                  value={s.ctSimplifiedType}
+                  onChange={(e) => actions.patchSettings({ ctSimplifiedType: Number(e.target.value) })}
+                >
+                  {SIMPLIFIED_TYPES.map((t) => (
+                    <option key={t.type} value={t.type}>
+                      {t.label} みなし仕入率{t.rate}%
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className={`filing-option ${s.ctMethod === 'general' ? 'on' : ''}`}>
+              <input
+                type="radio"
+                name="ct-method"
+                checked={s.ctMethod === 'general'}
+                onChange={() => actions.patchSettings({ ctMethod: 'general' })}
+              />
+              <span>
+                一般課税(本則課税)
+                <small>売上の消費税から経費の消費税を差し引きます。取引ごとに税区分とインボイスの有無を設定してください</small>
+              </span>
+            </label>
+          </div>
+        )}
+        <p className="help">
+          取引の金額は税込みとして計算します。売上の税区分(10%・軽減税率)は取引の編集画面で変更できます。計算結果は「申告」タブに表示されます。
+        </p>
+      </div>
+
+      <div className="card">
+        <h3>{state.year}年の期首・期末残高(在庫・貸借対照表)</h3>
+        <p className="help">
+          商品の在庫がある場合は、棚卸資産を入力すると売上原価に反映されます。複式簿記で青色申告する場合は、ほかの残高も入力すると「申告」タブに貸借対照表と帳簿(CSV)を作れます。事業用と個人のお金を分けていない場合は空欄のままで構いません。
+        </p>
+        <BalanceFields />
+      </div>
+
+      <div className="card">
+        <h3>AI勘定科目の自動判定</h3>
+        <label className="field check">
+          <input
+            type="checkbox"
+            checked={s.aiCategorization}
+            onChange={(e) => actions.patchSettings({ aiCategorization: e.target.checked })}
+          />
+          <span>AIで勘定科目を自動判定する</span>
+        </label>
+        <p className="help">
+          オンにすると、取引の<strong>摘要のみ</strong>をサーバー経由でAI(Gemini)に送信し、勘定科目を推定します。
+          金額・日付・メモなど他のデータは送信されません。オフのときは、従来どおり端末内のキーワード判定のみで動作します。
+        </p>
+        <p className="help">
+          サーバーに無料枠のGemini APIキーを設定している場合、送信した摘要はGoogleのサービス改善に使われ、人が読むこともあります(Googleの利用規約による)。取引先名など知られたくない内容がある場合は、オフのまま使うか、有料枠のAPIキーを使ってください。
+        </p>
       </div>
 
       <div className="card">
@@ -206,11 +437,20 @@ export function Settings() {
             すべてのデータを削除
           </button>
         </div>
-        <p className="help">データはこの端末のブラウザ(localStorage)にのみ保存されます。</p>
+        <p className="help">
+          前回のバックアップ:{' '}
+          {backup.lastBackupAt === null ? 'まだありません' : fullDate(isoDate(new Date(backup.lastBackupAt)))}
+        </p>
+        <p className="help">
+          データはこの端末のブラウザ(localStorage)にのみ保存されます。ブラウザの履歴・サイトデータを削除したり端末を買い替えたりすると消えるため、定期的にバックアップを書き出して、パソコンやクラウドに保管してください。
+        </p>
+        <p className="help">
+          iPhone・iPadのSafariでは、このサイトを7日以上開かないとデータが消えることがあります。「ホーム画面に追加」して使うと消えにくくなります(ホーム画面のアプリはSafariとデータが別になるため、先にバックアップを書き出し、ホーム画面のアプリで読み込んでください)。
+        </p>
       </div>
 
       <p className="disclaimer">
-        申告スナップ v1.0 — タックスナップを参考にした個人用確定申告アプリ。税額は令和7・8年分(2025・2026年)の税制に基づく簡易計算です。
+        申告スナップ v1.0 — タックスナップを参考にした個人用確定申告アプリ。税額は令和7〜9年分(2025〜2027年)の税制に基づく簡易計算です。
       </p>
     </div>
   );

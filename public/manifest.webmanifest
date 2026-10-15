@@ -1,0 +1,12 @@
+{
+  "name": "申告スナップ",
+  "short_name": "申告スナップ",
+  "description": "個人事業主・フリーランスのための確定申告アプリ",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eef1f7",
+  "theme_color": "#4f63ff",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
