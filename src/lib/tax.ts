@@ -1,10 +1,10 @@
 import { Asset, EMPTY_BALANCE, FilingType, Settings, Transaction, YearBalances } from '../types';
 import { depreciationFor } from './depreciation';
+import { DeductionItem, incomeTaxOf, specificRelativeDeduction, spouseDeduction } from './taxTables';
+import { computeResidentTax, ResidentTaxResult } from './residentTax';
 
-export interface DeductionItem {
-  label: string;
-  amount: number;
-}
+export type { DeductionItem } from './taxTables';
+export { dependentIncomeLimit, incomeTaxOf, specificRelativeDeduction, spouseDeduction } from './taxTables';
 
 export interface AssetRow {
   id: string;
@@ -20,6 +20,10 @@ export interface AssetRow {
   businessDepreciation: number;
   /** 期末の未償却残高 */
   bookValue: number;
+  /** 本年に除却・売却した時点の未償却残高 */
+  disposedValue: number;
+  /** 必要経費に算入する固定資産除却損(除却の場合。事業利用割合を適用) */
+  disposalLoss: number;
 }
 
 export interface TaxResult {
@@ -31,6 +35,12 @@ export interface TaxResult {
   expensesByCategory: { category: string; amount: number }[];
   /** 差引金額(青色申告特別控除前の所得) */
   profit: number;
+  /** 白色申告の事業専従者控除 */
+  familyDeduction: number;
+  /** 白色申告で経費から除いた専従者給与 */
+  familySalaryExcluded: number;
+  /** 本年に取得した少額減価償却資産の取得価額の合計(年300万円まで) */
+  smallAssetTotal: number;
   /** 売上原価の内訳(棚卸資産の入力がある場合) */
   cogs: { opening: number; purchases: number; closing: number; total: number } | null;
   /** この年分・申告区分で受けられる青色申告特別控除の上限 */
@@ -52,8 +62,15 @@ export interface TaxResult {
   generalIncome: number;
   /** 上場株式等の譲渡・配当所得(申告分離課税。損失は0) */
   stockIncome: number;
-  /** 合計所得金額(総所得金額+申告分離課税の所得) */
+  /** 合計所得金額(総所得金額+申告分離課税の所得。繰越控除の前) */
   totalIncome: number;
+  /** 純損失の繰越控除額(本年に差し引いた額) */
+  lossCarryforward: number;
+  /** 上場株式等の譲渡損失の繰越控除額(本年に差し引いた額) */
+  stockLossCarryforward: number;
+  /** 翌年以後に繰り越す純損失(青色申告)・上場株式等の譲渡損失 */
+  lossToCarry: number;
+  stockLossToCarry: number;
   /** 本年分の減価償却の明細 */
   assets: AssetRow[];
   deductionItems: DeductionItem[];
@@ -63,7 +80,11 @@ export interface TaxResult {
   /** 上場株式等の課税所得と税額(15%) */
   stockTaxable: number;
   stockTax: number;
-  /** 所得税(基準所得税額。総合課税分+申告分離課税分) */
+  /** 算出税額(総合課税分+申告分離課税分) */
+  computedTax: number;
+  /** 住宅借入金等特別控除(所得税から差し引いた額) */
+  housingLoanCredit: number;
+  /** 所得税(基準所得税額。算出税額−税額控除) */
   incomeTax: number;
   /** 復興特別所得税(2.1%) */
   reconstructionTax: number;
@@ -71,11 +92,19 @@ export interface TaxResult {
   totalTax: number;
   /** 源泉徴収税額(報酬分+給与分+上場株式等の分) */
   withholding: number;
-  /** 申告納税額(100円未満切捨て)。マイナスは還付 */
+  /** うち取引ごとに入力した報酬の源泉徴収税額 */
+  withholdingFromTxs: number;
+  /** 申告納税額(所得税等−源泉徴収税額。100円未満切捨て)。マイナスは還付 */
+  declaredTax: number;
+  /** 予定納税額 */
+  prepaidTax: number;
+  /** 第3期分の税額(申告納税額−予定納税額。100円未満切捨て)。マイナスは還付 */
   finalTax: number;
-  /** 住民税の概算(所得割10%+均等割) */
+  /** 住民税の概算(所得割+均等割) */
   residentTax: number;
-  /** 個人事業税の概算(税率5%の業種の場合) */
+  /** 住民税の内訳 */
+  resident: ResidentTaxResult;
+  /** 個人事業税の概算(設定の業種の税率) */
   businessTax: number;
   monthlyIncome: number[];
   monthlyExpense: number[];
@@ -96,6 +125,14 @@ export function businessRevenueOf(transactions: Transaction[], year: number): nu
   return transactions
     .filter((t) => t.status === 'business' && t.type === 'income' && t.date.startsWith(prefix))
     .reduce((sum, t) => sum + t.amount, 0);
+}
+
+/**
+ * 2年前(基準期間)の事業の収入金額。設定に入力があればそれを使い、なければ登録済みの取引から集計する
+ * (アプリを使い始める前の年分は取引がないため)。
+ */
+export function baseRevenueOf(transactions: Transaction[], settings: Settings, year: number): number {
+  return settings.baseYearRevenue > 0 ? settings.baseYearRevenue : businessRevenueOf(transactions, year - 2);
 }
 
 /**
@@ -191,92 +228,17 @@ export function salaryIncomeAmount(year: number, revenue: number): number {
   return table;
 }
 
-// 特定親族特別控除: [特定親族の合計所得の上限, 控除額]
-const SPECIFIC_RELATIVE: [number, number][] = [
-  [850_000, 630_000],
-  [900_000, 610_000],
-  [950_000, 510_000],
-  [1_000_000, 410_000],
-  [1_050_000, 310_000],
-  [1_100_000, 210_000],
-  [1_150_000, 110_000],
-  [1_200_000, 60_000],
-  [1_230_000, 30_000],
-];
-
-/**
- * 特定親族特別控除(令和7年分から)。19〜22歳で、所得が扶養の上限を超え123万円以下の親族1人あたりの額。
- * 所得が上限以下なら特定扶養親族(扶養控除)の対象なので0。
- */
-export function specificRelativeDeduction(year: number, relativeIncome: number): number {
-  if (year < 2025 || relativeIncome <= dependentIncomeLimit(year)) return 0;
-  return SPECIFIC_RELATIVE.find(([max]) => relativeIncome <= max)?.[1] ?? 0;
-}
-
-/** 所得税の速算表(課税所得は千円未満切捨て済み前提) */
-const BRACKETS = [
-  { limit: 1_949_000, rate: 0.05, deduction: 0 },
-  { limit: 3_299_000, rate: 0.1, deduction: 97_500 },
-  { limit: 6_949_000, rate: 0.2, deduction: 427_500 },
-  { limit: 8_999_000, rate: 0.23, deduction: 636_000 },
-  { limit: 17_999_000, rate: 0.33, deduction: 1_536_000 },
-  { limit: 39_999_000, rate: 0.4, deduction: 2_796_000 },
-  { limit: Infinity, rate: 0.45, deduction: 4_796_000 },
-];
-
-export function incomeTaxOf(taxable: number): number {
-  for (const b of BRACKETS) {
-    if (taxable <= b.limit) return Math.max(0, Math.floor(taxable * b.rate - b.deduction));
-  }
-  return 0;
-}
-
-/** 配偶者控除・扶養控除の対象となる親族の合計所得の上限 */
-export function dependentIncomeLimit(year: number): number {
-  if (year >= 2026) return 620_000;
-  if (year === 2025) return 580_000;
-  return 480_000;
-}
-
-// 配偶者特別控除: [配偶者の合計所得の上限, 本人の合計所得 900万円以下/950万円以下/1,000万円以下 の控除額]
-const SPOUSE_SPECIAL: [number, [number, number, number]][] = [
-  [950_000, [380_000, 260_000, 130_000]],
-  [1_000_000, [360_000, 240_000, 120_000]],
-  [1_050_000, [310_000, 210_000, 110_000]],
-  [1_100_000, [260_000, 180_000, 90_000]],
-  [1_150_000, [210_000, 140_000, 70_000]],
-  [1_200_000, [160_000, 110_000, 60_000]],
-  [1_250_000, [110_000, 80_000, 40_000]],
-  [1_300_000, [60_000, 40_000, 20_000]],
-  [1_330_000, [30_000, 20_000, 10_000]],
-];
-
-/** 配偶者控除または配偶者特別控除(本人・配偶者の合計所得による) */
-export function spouseDeduction(
-  year: number,
-  ownIncome: number,
-  spouseIncome: number,
-  elderly: boolean,
-): DeductionItem | null {
-  if (ownIncome > 10_000_000) return null;
-  const tier = ownIncome <= 9_000_000 ? 0 : ownIncome <= 9_500_000 ? 1 : 2;
-  if (spouseIncome <= dependentIncomeLimit(year)) {
-    const amounts = elderly ? [480_000, 320_000, 160_000] : [380_000, 260_000, 130_000];
-    return { label: '配偶者控除', amount: amounts[tier] };
-  }
-  const band = SPOUSE_SPECIAL.find(([max]) => spouseIncome <= max);
-  return band ? { label: '配偶者特別控除', amount: band[1][tier] } : null;
-}
-
 export function computeTax(transactions: Transaction[], settings: Settings, year: number): TaxResult {
   const prefix = `${year}-`;
   const inYear = transactions.filter((t) => t.status === 'business' && t.date.startsWith(prefix));
+  const white = settings.filingType === 'white';
 
   const monthlyIncome = new Array<number>(12).fill(0);
   const monthlyExpense = new Array<number>(12).fill(0);
   const byCat = new Map<string, number>();
   let revenue = 0;
   let expenseTotal = 0;
+  let familySalaryExcluded = 0;
 
   for (const t of inYear) {
     if (t.type === 'expense' && t.asset) continue; // 資産は下で償却費として計上する
@@ -285,6 +247,9 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
     if (t.type === 'income') {
       revenue += amt;
       if (m >= 0 && m < 12) monthlyIncome[m] += amt;
+    } else if (white && t.category === 'family_salary') {
+      // 白色申告では専従者に支払った給与は経費にならず、代わりに事業専従者控除を差し引く
+      familySalaryExcluded += amt;
     } else {
       expenseTotal += amt;
       if (m >= 0 && m < 12) monthlyExpense[m] += amt;
@@ -306,13 +271,17 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
     byCat.set('purchases', purchases + inventoryAdjust);
   }
 
-  // 減価償却: 前年以前に買った資産も含めて本年分の償却費を計上する(決算でまとめて計上するため12月に集計)
+  // 減価償却: 前年以前に買った資産も含めて本年分の償却費を計上する(決算でまとめて計上するため12月に集計)。
+  // 除却した資産は未償却残高を固定資産除却損にする(売却は譲渡所得になるため経費にしない)
   const assets: AssetRow[] = [];
+  let smallAssetTotal = 0;
   for (const t of transactions) {
     if (t.status !== 'business' || t.type !== 'expense' || !t.asset) continue;
-    const { amount, bookValue } = depreciationFor(t.amount, t.date, t.asset, year);
-    if (amount <= 0) continue;
+    if (t.asset.method === 'small' && t.date.startsWith(prefix)) smallAssetTotal += t.amount;
+    const { amount, bookValue, disposedValue } = depreciationFor(t.amount, t.date, t.asset, year);
+    if (amount <= 0 && disposedValue <= 0) continue;
     const amt = Math.round((amount * t.businessRatio) / 100);
+    const disposalLoss = t.asset.disposal?.kind === 'scrap' ? Math.round((disposedValue * t.businessRatio) / 100) : 0;
     assets.push({
       id: t.id,
       description: t.description,
@@ -323,21 +292,33 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
       depreciation: amount,
       businessDepreciation: amt,
       bookValue,
+      disposedValue,
+      disposalLoss,
     });
-    expenseTotal += amt;
-    monthlyExpense[11] += amt;
-    byCat.set('depreciation', (byCat.get('depreciation') ?? 0) + amt);
+    expenseTotal += amt + disposalLoss;
+    monthlyExpense[11] += amt + disposalLoss;
+    if (amt > 0) byCat.set('depreciation', (byCat.get('depreciation') ?? 0) + amt);
+    if (disposalLoss > 0) byCat.set('disposal_loss', (byCat.get('disposal_loss') ?? 0) + disposalLoss);
   }
   assets.sort((a, b) => a.date.localeCompare(b.date));
 
   const profit = revenue - expenseTotal;
   const reProfit = settings.realEstateRevenue - settings.realEstateExpenses;
   // 青色申告特別控除は不動産所得・事業所得の黒字の合計を限度に、不動産所得→事業所得の順で差し引く
-  const blueLimit = blueDeductionLimit(settings.filingType, year, businessRevenueOf(transactions, year - 2));
+  const blueLimit = blueDeductionLimit(settings.filingType, year, baseRevenueOf(transactions, settings, year));
   const blueTotal = Math.min(blueLimit, Math.max(0, reProfit) + Math.max(0, profit));
   const realEstateBlue = Math.min(blueTotal, Math.max(0, reProfit));
   const blueDeduction = blueTotal - realEstateBlue;
-  const businessIncome = profit - blueDeduction;
+  // 白色申告の事業専従者控除: 1人ごとに 配偶者86万円・その他50万円 と 事業所得÷(専従者の数+1) の少ない方
+  const familyCount = (settings.familySpouseWorker ? 1 : 0) + settings.familyWorkers;
+  let familyDeduction = 0;
+  if (white && familyCount > 0 && profit > 0) {
+    const perPerson = Math.floor(profit / (familyCount + 1));
+    familyDeduction =
+      (settings.familySpouseWorker ? Math.min(860_000, perPerson) : 0) +
+      settings.familyWorkers * Math.min(500_000, perPerson);
+  }
+  const businessIncome = profit - blueDeduction - familyDeduction;
   const realEstateIncome = reProfit - realEstateBlue;
   const salaryRevenue = settings.salaryRevenue;
   const salaryIncome = salaryIncomeAmount(year, salaryRevenue);
@@ -345,10 +326,24 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
   const miscIncome = Math.max(0, settings.miscRevenue - settings.miscExpenses);
   // 事業所得・不動産所得の赤字は給与所得などと損益通算する
   const generalIncome = businessIncome + realEstateIncome + salaryIncome + miscIncome;
-  // 上場株式等(申告分離課税): 譲渡損失は配当と通算。残った損失は0(繰越控除は未対応)
+  // 上場株式等(申告分離課税): 譲渡損失は配当と通算する
   const stockIncome = Math.max(0, settings.stockGains + settings.stockDividends);
+  // 合計所得金額は繰越控除の前の金額(配偶者控除・基礎控除などの判定に使う)
   const totalIncome = Math.max(0, generalIncome) + stockIncome;
-  const positiveIncome = totalIncome;
+
+  // 繰越控除: 株式等の譲渡損失は株式等の所得から、純損失は総所得金額→株式等の所得の順に差し引く
+  const stockLossCarryforward = Math.min(settings.carriedStockLoss, stockIncome);
+  const lossFromGeneral = Math.min(settings.carriedLoss, Math.max(0, generalIncome));
+  const lossFromStock = Math.min(settings.carriedLoss - lossFromGeneral, stockIncome - stockLossCarryforward);
+  const lossCarryforward = lossFromGeneral + lossFromStock;
+  const generalAfterLoss = Math.max(0, generalIncome) - lossFromGeneral;
+  const stockAfterLoss = stockIncome - stockLossCarryforward - lossFromStock;
+  // 総所得金額等(医療費控除・寄附金控除の限度の計算に使う。繰越控除の後)
+  const incomeForLimits = generalAfterLoss + stockAfterLoss;
+  // 翌年以後に繰り越す損失。純損失を繰り越せるのは青色申告の年の損失だけ(3年を過ぎた分は入力から除いてもらう)
+  const lossToCarry = (white ? 0 : Math.max(0, -generalIncome)) + (settings.carriedLoss - lossCarryforward);
+  const stockLossToCarry =
+    Math.max(0, -(settings.stockGains + settings.stockDividends)) + (settings.carriedStockLoss - stockLossCarryforward);
 
   const items: DeductionItem[] = [];
   const add = (label: string, amount: number) => {
@@ -358,17 +353,21 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
   add('社会保険料控除', settings.socialInsurance);
   add('小規模企業共済等掛金控除', settings.ideco);
   add('生命保険料控除', Math.min(120_000, settings.lifeInsurance));
-  if (settings.medical > 0) {
-    const threshold = Math.min(100_000, Math.floor(positiveIncome * 0.05));
-    add('医療費控除', Math.min(2_000_000, Math.max(0, settings.medical - threshold)));
-  }
+  add('地震保険料控除', Math.min(50_000, settings.earthquakeInsurance));
+  const medicalDeduction =
+    settings.medical > 0
+      ? Math.min(2_000_000, Math.max(0, settings.medical - Math.min(100_000, Math.floor(incomeForLimits / 20))))
+      : 0;
+  add('医療費控除', medicalDeduction);
   if (settings.donation > 0) {
-    add('寄附金控除', Math.max(0, Math.min(settings.donation, Math.floor(positiveIncome * 0.4)) - 2_000));
+    add('寄附金控除', Math.max(0, Math.min(settings.donation, Math.floor((incomeForLimits * 2) / 5)) - 2_000));
   }
-  if (settings.spouse) {
-    const sp = spouseDeduction(year, positiveIncome, settings.spouseIncome, settings.spouseElderly);
-    if (sp) add(sp.label, sp.amount);
-  }
+  // 事業専従者は配偶者控除・配偶者特別控除の対象にならない
+  const sp =
+    settings.spouse && !settings.familySpouseWorker
+      ? spouseDeduction(year, totalIncome, settings.spouseIncome, settings.spouseElderly)
+      : null;
+  if (sp) add(sp.label, sp.amount);
   add(
     '扶養控除',
     settings.dependents * 380_000 +
@@ -381,32 +380,42 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
     settings.specificRelativeIncomes.reduce((sum, inc) => sum + specificRelativeDeduction(year, inc), 0),
   );
   add('その他の控除', settings.otherDeductions);
-  const basic = basicDeduction(year, positiveIncome);
+  const basic = basicDeduction(year, totalIncome);
   add('基礎控除', basic);
 
   const deductionTotal = items.reduce((s, i) => s + i.amount, 0);
   // 所得控除は総所得金額から差し引き、引ききれない分を申告分離課税の所得から差し引く
-  const taxableIncome = Math.floor(Math.max(0, generalIncome - deductionTotal) / 1000) * 1000;
-  const leftover = Math.max(0, deductionTotal - Math.max(0, generalIncome));
-  const stockTaxable = Math.floor(Math.max(0, stockIncome - leftover) / 1000) * 1000;
+  const taxableIncome = Math.floor(Math.max(0, generalAfterLoss - deductionTotal) / 1000) * 1000;
+  const leftover = Math.max(0, deductionTotal - generalAfterLoss);
+  const stockTaxable = Math.floor(Math.max(0, stockAfterLoss - leftover) / 1000) * 1000;
   const stockTax = Math.floor(stockTaxable * 0.15);
-  const incomeTax = incomeTaxOf(taxableIncome) + stockTax;
+  const computedTax = incomeTaxOf(taxableIncome) + stockTax;
+  // 税額控除(住宅借入金等特別控除)。引ききれない分は住民税から差し引く
+  const housingLoanCredit = Math.min(settings.housingLoanCredit, computedTax);
+  const incomeTax = computedTax - housingLoanCredit;
   const reconstructionTax = Math.floor(incomeTax * 0.021);
   const totalTax = incomeTax + reconstructionTax;
-  const withholding = settings.withholding + settings.salaryWithholding + settings.stockWithheld;
-  const balance = totalTax - withholding;
-  const finalTax = balance >= 0 ? Math.floor(balance / 100) * 100 : balance;
+  const withholdingFromTxs = inYear.reduce((s, t) => s + (t.type === 'income' ? (t.withholding ?? 0) : 0), 0);
+  const withholding = withholdingFromTxs + settings.withholding + settings.salaryWithholding + settings.stockWithheld;
+  // 納める税金は100円未満切捨て、還付される税金は1円単位
+  const floor100 = (n: number) => (n >= 0 ? Math.floor(n / 100) * 100 : n);
+  const declaredTax = floor100(totalTax - withholding);
+  const prepaidTax = settings.prepaidTax;
+  const finalTax = floor100(declaredTax - prepaidTax);
 
-  // 住民税の概算: 基礎控除を43万円に置き換え、所得割10%(上場株式等は5%)+均等割(森林環境税込み)5,000円
-  const rtDeduction = deductionTotal - basic + 430_000;
-  const rtBase = Math.floor(Math.max(0, generalIncome - rtDeduction) / 1000) * 1000;
-  const rtLeftover = Math.max(0, rtDeduction - Math.max(0, generalIncome));
-  const rtStock = Math.floor(Math.max(0, stockIncome - rtLeftover) / 1000) * 1000;
-  const residentTax =
-    rtBase > 0 || rtStock > 0 ? Math.floor(rtBase * 0.1) + Math.floor(rtStock * 0.05) + 5_000 : 0;
+  const resident = computeResidentTax(settings, year, {
+    generalIncome: generalAfterLoss,
+    stockIncome: stockAfterLoss,
+    totalIncome,
+    sameDeductions: settings.socialInsurance + settings.ideco + medicalDeduction + settings.otherDeductions,
+    spouse: sp,
+    incomeTaxable: taxableIncome,
+    incomeTaxableTotal: taxableIncome + stockTaxable,
+    housingLoanLeft: settings.housingLoanCredit - housingLoanCredit,
+  });
 
-  // 個人事業税の概算: (青色控除前の所得 - 事業主控除290万円) × 5%
-  const businessTax = Math.floor(Math.max(0, profit - 2_900_000) * 0.05);
+  // 個人事業税の概算: (青色申告特別控除前の所得−白色の事業専従者控除−事業主控除290万円)×業種の税率
+  const businessTax = Math.floor((Math.max(0, profit - familyDeduction - 2_900_000) * settings.businessTaxRate) / 100);
 
   const expensesByCategory = [...byCat.entries()]
     .map(([category, amount]) => ({ category, amount }))
@@ -418,6 +427,9 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
     expenseTotal,
     expensesByCategory,
     profit,
+    familyDeduction,
+    familySalaryExcluded,
+    smallAssetTotal,
     cogs,
     blueLimit,
     blueDeduction,
@@ -430,18 +442,28 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
     generalIncome,
     stockIncome,
     totalIncome,
+    lossCarryforward,
+    stockLossCarryforward,
+    lossToCarry,
+    stockLossToCarry,
     assets,
     deductionItems: items,
     deductionTotal,
     taxableIncome,
     stockTaxable,
     stockTax,
+    computedTax,
+    housingLoanCredit,
     incomeTax,
     reconstructionTax,
     totalTax,
     withholding,
+    withholdingFromTxs,
+    declaredTax,
+    prepaidTax,
     finalTax,
-    residentTax,
+    residentTax: resident.total,
+    resident,
     businessTax,
     monthlyIncome,
     monthlyExpense,

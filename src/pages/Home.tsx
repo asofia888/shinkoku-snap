@@ -12,14 +12,14 @@ interface HomeProps {
 }
 
 export function Home({ onNavigate }: HomeProps) {
-  const { state, actions, backup } = useStore();
+  const { state, settings, actions, backup } = useStore();
   const calc = useMemo(
-    () => computeTax(state.transactions, state.settings, state.year),
-    [state.transactions, state.settings, state.year],
+    () => computeTax(state.transactions, settings, state.year),
+    [state.transactions, settings, state.year],
   );
   const ct = useMemo(
-    () => computeConsumptionTax(state.transactions, state.settings, state.year),
-    [state.transactions, state.settings, state.year],
+    () => computeConsumptionTax(state.transactions, settings, state.year),
+    [state.transactions, settings, state.year],
   );
   const pending = state.transactions.filter((t) => t.status === 'pending').length;
   const empty = state.transactions.length === 0;
@@ -111,6 +111,7 @@ export function Home({ onNavigate }: HomeProps) {
           <span>
             所得税等 {yen(calc.totalTax)}
             {calc.withholding > 0 && <> − 源泉徴収 {yen(calc.withholding)}</>}
+            {calc.prepaidTax > 0 && <> − 予定納税 {yen(calc.prepaidTax)}</>}
           </span>
           <span>住民税(概算) {yen(calc.residentTax)}</span>
           {calc.businessTax > 0 && <span>個人事業税(概算) {yen(calc.businessTax)}</span>}

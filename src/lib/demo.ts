@@ -1,6 +1,7 @@
 import { Settings, Transaction, TxStatus, TxType } from '../types';
 import { guessCategory } from '../data/categories';
 import { uid } from './format';
+import { withholdingTaxOf } from './withholding';
 
 function mk(
   date: string,
@@ -14,6 +15,11 @@ function mk(
   return { id: uid(), date, description, amount, type, category, status, businessRatio, createdAt: Date.now() };
 }
 
+/** 源泉徴収された報酬(額面で計上し、源泉徴収税額を記録する) */
+function withheld(date: string, description: string, gross: number): Transaction {
+  return { ...mk(date, description, gross, 'income', 'sales', 'business'), withholding: withholdingTaxOf(gross) };
+}
+
 /** 動作確認用のサンプルデータ(1〜6月の取引+未仕分け数件) */
 export function makeDemoData(year: number): { transactions: Transaction[]; settings: Partial<Settings> } {
   const y = year;
@@ -22,7 +28,7 @@ export function makeDemoData(year: number): { transactions: Transaction[]; setti
 
   salesByMonth.forEach((amt, i) => {
     const m = String(i + 1).padStart(2, '0');
-    txs.push(mk(`${y}-${m}-25`, `(株)テックラボ 業務委託報酬 ${i + 1}月分`, amt, 'income', 'sales', 'business'));
+    txs.push(withheld(`${y}-${m}-25`, `(株)テックラボ 業務委託報酬 ${i + 1}月分`, amt));
     txs.push(mk(`${y}-${m}-27`, '自宅家賃(事務所兼用)', 130_000, 'expense', 'rent', 'business', 50));
     txs.push(mk(`${y}-${m}-10`, 'ドコモ 携帯電話料金', 8_800, 'expense', 'communication', 'business', 80));
     txs.push(mk(`${y}-${m}-15`, '東京電力 電気料金', 11_500, 'expense', 'utilities', 'business', 30));
@@ -50,17 +56,15 @@ export function makeDemoData(year: number): { transactions: Transaction[]; setti
     pend(`${y}-06-04`, 'Netflix 月額料金', 1_590),
     pend(`${y}-06-05`, '紀伊國屋書店 新宿本店', 4_620),
     pend(`${y}-06-06`, 'セブンイレブン 飲料・昼食', 980),
-    pend(`${y}-06-08`, '振込 カ)デザインオフィス', 88_000, 'income'),
+    pend(`${y}-06-08`, '振込 カ)デザインオフィス', 89_790, 'income'), // 額面10万円から源泉徴収された入金
     pend(`${y}-06-09`, 'ENEOS セルフ給油', 6_200),
     pend(`${y}-06-10`, 'ダイソー 収納用品', 770),
   );
 
-  const salesTotal = salesByMonth.reduce((a, b) => a + b, 0);
   return {
     transactions: txs,
     settings: {
       socialInsurance: 480_000,
-      withholding: Math.round(salesTotal * 0.1021),
     },
   };
 }

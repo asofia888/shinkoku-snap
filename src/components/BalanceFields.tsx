@@ -4,14 +4,14 @@ import { BALANCE_ASSET_KEYS, BALANCE_LABEL, BALANCE_LIABILITY_KEYS, BalanceItems
 
 /** 選択中の年分の期首・期末残高(期首は前年の期末があれば引き継いで編集不可) */
 export function BalanceFields() {
-  const { state, actions } = useStore();
+  const { state, settings, actions } = useStore();
   const year = state.year;
-  const { opening, closing } = balancesFor(state.settings, year);
-  const carried = String(year - 1) in state.settings.balances;
+  const { opening, closing } = balancesFor(settings, year);
+  const carried = String(year - 1) in settings.balances;
 
   const update = (side: 'opening' | 'closing', key: keyof BalanceItems, value: number) => {
     const next = { opening, closing, [side]: { ...(side === 'opening' ? opening : closing), [key]: value } };
-    actions.patchSettings({ balances: { ...state.settings.balances, [String(year)]: next } });
+    actions.patchSettings({ balances: { ...settings.balances, [String(year)]: next } });
   };
 
   const cell = (side: 'opening' | 'closing', key: keyof BalanceItems) => {

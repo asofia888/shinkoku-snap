@@ -1,5 +1,5 @@
 import { Settings, TaxClass, Transaction } from '../types';
-import { businessRevenueOf } from './tax';
+import { baseRevenueOf } from './tax';
 
 /** 勘定科目ごとの既定の税区分(取引ごとに変更できる) */
 const DEFAULT_TAX_CLASS: Record<string, TaxClass> = {
@@ -9,6 +9,11 @@ const DEFAULT_TAX_CLASS: Record<string, TaxClass> = {
   insurance: 'none',
   interest: 'none',
   depreciation: 'none', // 償却費は課税仕入れではない(資産は購入時に計上)
+  disposal_loss: 'none',
+  salaries: 'none', // 給与は不課税
+  family_salary: 'none',
+  dues: 'none', // 会費は対価性がなければ不課税
+  bad_debts: 'none',
 };
 
 export function defaultTaxClass(category: string): TaxClass {
@@ -98,7 +103,7 @@ const floorTo = (n: number, unit: number) => Math.trunc(n / unit) * unit;
 export function computeConsumptionTax(transactions: Transaction[], settings: Settings, year: number): ConsumptionTaxResult {
   const prefix = `${year}-`;
   const txs = transactions.filter((t) => t.status === 'business' && t.date.startsWith(prefix));
-  const baseYearRevenue = businessRevenueOf(transactions, year - 2);
+  const baseYearRevenue = baseRevenueOf(transactions, settings, year);
   const notes: string[] = [];
   const empty: ConsumptionTaxResult = {
     method: null,

@@ -7,8 +7,8 @@ import { yen } from '../../lib/format';
 
 /** 複式簿記の帳簿(仕訳帳・総勘定元帳のCSV)と貸借対照表 */
 export function BalanceSheetCard({ calc }: { calc: TaxResult }) {
-  const { state } = useStore();
-  const { transactions, settings, year } = state;
+  const { state, settings } = useStore();
+  const { transactions, year } = state;
   const journal = useMemo(() => buildJournal(transactions, settings, year, calc), [transactions, settings, year, calc]);
   const bs = useMemo(
     () => buildBalanceSheet(transactions, settings, year, journal, calc),

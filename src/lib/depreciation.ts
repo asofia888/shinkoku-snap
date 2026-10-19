@@ -61,30 +61,58 @@ export function hasDecliningRate(usefulLife: number): boolean {
 }
 
 /**
+ * 中古資産の耐用年数(簡便法)。
+ * 法定耐用年数の全部を経過していれば 法定耐用年数×20%、一部なら (法定耐用年数−経過年数)+経過年数×20%。
+ * 月数で計算して1年未満は切り捨て、2年未満なら2年。
+ */
+export function usedAssetLife(legalLife: number, elapsedMonths: number): number {
+  const legal = legalLife * 12;
+  // ×20% の端数が出ないよう5倍して計算する
+  const fiveTimesMonths = elapsedMonths >= legal ? legal : legal * 5 - elapsedMonths * 4;
+  return Math.max(2, Math.floor(fiveTimesMonths / 60));
+}
+
+export interface Depreciation {
+  /** 本年分の償却費(家事分を含む) */
+  amount: number;
+  /** 期末の未償却残高(除却・売却した年以後は0) */
+  bookValue: number;
+  /** 本年に除却・売却した場合の、その時点の未償却残高 */
+  disposedValue: number;
+}
+
+/**
  * 指定した年分の償却費(家事分を含む)と期末の未償却残高。
  * - 初年度は事業に使い始めた月(=購入日の月)から12月までの月割り
  * - 定額法・定率法は最後に1円(備忘価額)を残す
  * - 定額法の償却率は 1/耐用年数 を小数点以下3位に切り上げ(平成19年4月1日以後取得)
  * - 定率法は調整前償却額が償却保証額(取得価額×保証率)を下回った年から、改定取得価額×改定償却率の均等償却に切り替える
+ * - 除却・売却した年は、その月までの月割りで償却し、残りを disposedValue とする。
+ *   一括償却資産は除却しても3年で償却を続ける
  */
-export function depreciationFor(cost: number, date: string, asset: Asset, year: number): { amount: number; bookValue: number } {
+export function depreciationFor(cost: number, date: string, asset: Asset, year: number): Depreciation {
   const startYear = Number(date.slice(0, 4));
-  if (year < startYear) return { amount: 0, bookValue: cost };
+  if (year < startYear) return { amount: 0, bookValue: cost, disposedValue: 0 };
   const k = year - startYear;
-  if (asset.method === 'small') return { amount: k === 0 ? cost : 0, bookValue: 0 };
+  if (asset.method === 'small') return { amount: k === 0 ? cost : 0, bookValue: 0, disposedValue: 0 };
   if (asset.method === 'lump') {
     const third = Math.floor(cost / 3);
-    if (k >= 2) return { amount: k === 2 ? cost - third * 2 : 0, bookValue: 0 };
-    return { amount: third, bookValue: cost - third * (k + 1) };
+    if (k >= 2) return { amount: k === 2 ? cost - third * 2 : 0, bookValue: 0, disposedValue: 0 };
+    return { amount: third, bookValue: cost - third * (k + 1), disposedValue: 0 };
   }
-  const firstMonths = 13 - Number(date.slice(5, 7));
+  const disposalYear = asset.disposal ? Number(asset.disposal.date.slice(0, 4)) : Infinity;
+  if (year > disposalYear) return { amount: 0, bookValue: 0, disposedValue: 0 };
+  const startMonth = Number(date.slice(5, 7));
+  const disposalMonth = asset.disposal ? Number(asset.disposal.date.slice(5, 7)) : 12;
   const declining = asset.method === 'declining' ? DECLINING_TABLE[asset.usefulLife] : undefined;
   const straightRate = Math.ceil(1000 / asset.usefulLife);
   let book = cost;
   let amount = 0;
   let revisedBase = 0; // 定率法で均等償却に切り替えた年の期首未償却残高(改定取得価額)
   for (let y = startYear; y <= year; y++) {
-    const months = y === startYear ? firstMonths : 12;
+    const from = y === startYear ? startMonth : 1;
+    const to = y === disposalYear ? disposalMonth : 12;
+    const months = Math.max(0, to - from + 1);
     let full: number; // 12か月分の償却費 × 月数(切り上げは最後に行う)
     if (!declining) {
       full = cost * straightRate * months;
@@ -97,5 +125,6 @@ export function depreciationFor(cost: number, date: string, asset: Asset, year: 
     amount = Math.max(0, Math.min(Math.ceil(full / 12_000), book - 1));
     book -= amount;
   }
-  return { amount, bookValue: book };
+  if (year === disposalYear) return { amount, bookValue: 0, disposedValue: book };
+  return { amount, bookValue: book, disposedValue: 0 };
 }

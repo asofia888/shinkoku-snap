@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { Asset, AssetMethod, TAX_CLASS_LABEL, TaxClass, Transaction, TxStatus, TxType } from '../types';
 import { categoriesOf, guessCategory } from '../data/categories';
-import { todayIso, uid } from '../lib/format';
+import { todayIso, uid, yen } from '../lib/format';
 import { aiCategorizeOne } from '../lib/categorize';
 import { ASSET_THRESHOLD } from '../lib/tax';
 import { defaultTaxClass } from '../lib/consumptionTax';
+import { grossFromNet, roundGrossFromNet, Withheld, withholdingTaxOf } from '../lib/withholding';
+import { nonExpenseWarning } from '../lib/nonExpense';
+import { usedAssetLife } from '../lib/depreciation';
 import { useStore } from '../store';
 
 /** 主な資産の耐用年数(減価償却資産の耐用年数等に関する省令 別表第一・第三) */
@@ -36,19 +39,50 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
   const [asset, setAsset] = useState<Asset | undefined>(initial?.asset);
   const [taxClass, setTaxClass] = useState<TaxClass | undefined>(initial?.taxClass);
   const [noInvoice, setNoInvoice] = useState(initial?.noInvoice ?? false);
+  const [withheld, setWithheld] = useState((initial?.withholding ?? 0) > 0);
+  const [withholding, setWithholding] = useState(initial?.withholding ? String(initial.withholding) : '');
+  // 中古資産の耐用年数(簡便法)の入力: 法定耐用年数・経過年数・経過月数
+  const [used, setUsed] = useState<{ legal: string; years: string; months: string } | null>(null);
   const [error, setError] = useState('');
   const [guessing, setGuessing] = useState(false);
-  const { state } = useStore();
-  const aiOn = state.settings.aiCategorization;
-  const isBlue = state.settings.filingType !== 'white';
-  const { ctTaxable, ctMethod } = state.settings;
+  const { settingsFor } = useStore();
+  // 申告区分・消費税の設定は取引の日付の年分のものを使う
+  const txSettings = settingsFor(Number(date.slice(0, 4)) || new Date().getFullYear());
+  const aiOn = txSettings.aiCategorization;
+  const isBlue = txSettings.filingType !== 'white';
+  const { ctTaxable, ctMethod } = txSettings;
   // 税区分が計算に影響するのは、売上(全方式)と一般課税の経費
   const showTaxClass = ctTaxable && (type === 'income' || ctMethod === 'general');
   const amt = Math.round(Number(amount));
   const showAsset = type === 'expense' && status === 'business' && (amt >= ASSET_THRESHOLD || asset !== undefined);
+  const wh = Math.round(Number(withholding));
+  // 源泉徴収後の入金額(手取り)のまま入力しているように見える場合の額面
+  const netHint = type === 'income' && !withheld && amt > 0 ? roundGrossFromNet(amt) : null;
+  const notExpense = type === 'expense' && status === 'business' ? nonExpenseWarning(description) : null;
+
+  const applyWithheld = (w: Withheld) => {
+    setWithheld(true);
+    setAmount(String(w.gross));
+    setWithholding(String(w.withholding));
+  };
+
+  const toggleWithheld = (on: boolean) => {
+    setWithheld(on);
+    if (on && !withholding && amt > 0) setWithholding(String(withholdingTaxOf(amt)));
+  };
 
   const chooseAssetMethod = (m: AssetMethod | 'none') => {
-    setAsset(m === 'none' ? undefined : { method: m, usefulLife: asset?.usefulLife ?? 4 });
+    if (m === 'none') return setAsset(undefined);
+    // 除却・売却の入力は定額法・定率法だけ(一括償却資産は除却しても3年で償却を続ける)
+    const keepDisposal = (m === 'straight' || m === 'declining') && asset?.disposal;
+    setAsset({ method: m, usefulLife: asset?.usefulLife ?? 4, ...(keepDisposal ? { disposal: asset.disposal } : {}) });
+  };
+
+  const changeUsed = (next: { legal: string; years: string; months: string }) => {
+    setUsed(next);
+    const legal = Math.round(Number(next.legal));
+    const elapsed = Math.round(Number(next.years || 0)) * 12 + Math.round(Number(next.months || 0));
+    if (asset && legal >= 2 && legal <= 50 && elapsed >= 0) setAsset({ ...asset, usefulLife: usedAssetLife(legal, elapsed) });
   };
 
   const runGuess = async () => {
@@ -81,6 +115,12 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
     const usesLife = assetToSave?.method === 'straight' || assetToSave?.method === 'declining';
     if (usesLife && !(assetToSave.usefulLife >= 2 && assetToSave.usefulLife <= 50))
       return setError('耐用年数は2〜50年で入力してください');
+    const disposal = usesLife ? assetToSave.disposal : undefined;
+    if (disposal && !(/^\d{4}-\d{2}-\d{2}$/.test(disposal.date) && disposal.date >= date))
+      return setError('除却・売却した日は、購入した日以後の日付で入力してください');
+    const withholdingToSave = type === 'income' && withheld && wh > 0 ? wh : undefined;
+    if (type === 'income' && withheld && !(Number.isFinite(wh) && wh >= 0 && wh < amt))
+      return setError('源泉徴収税額は0円以上、金額より少なく入力してください');
     const cats = categoriesOf(type);
     const cat = cats.some((c) => c.id === category) ? category : cats[0].id;
     onSave({
@@ -94,9 +134,10 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
       businessRatio: type === 'expense' ? Math.min(100, Math.max(1, Math.round(ratio))) : 100,
       memo: memo.trim() || undefined,
       createdAt: initial?.createdAt ?? Date.now(),
-      asset: assetToSave,
+      asset: assetToSave && { method: assetToSave.method, usefulLife: assetToSave.usefulLife, ...(disposal ? { disposal } : {}) },
       taxClass,
       noInvoice: type === 'expense' && noInvoice ? true : undefined,
+      withholding: withholdingToSave,
     });
   };
 
@@ -128,6 +169,61 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
         />
       </label>
 
+      {type === 'income' && (
+        <div className="field">
+          <label className="field check">
+            <input type="checkbox" checked={withheld} onChange={(e) => toggleWithheld(e.target.checked)} />
+            <span>源泉徴収されている(報酬から所得税が天引きされている)</span>
+          </label>
+          {netHint && (
+            <p className="warn-box">
+              {yen(amt)}は、額面{yen(netHint.gross)}から源泉徴収税額{yen(netHint.withholding)}を差し引いた入金額かもしれません。売上は源泉徴収される前の額面で計上します。
+              <button type="button" className="mini-btn" onClick={() => applyWithheld(netHint)}>
+                額面{yen(netHint.gross)}に直す
+              </button>
+            </p>
+          )}
+          {withheld && (
+            <>
+              <label className="field">
+                <span>源泉徴収税額(円)</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  placeholder="0"
+                  value={withholding}
+                  onChange={(e) => setWithholding(e.target.value)}
+                />
+              </label>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="mini-btn"
+                  disabled={!(amt > 0)}
+                  onClick={() => setWithholding(String(withholdingTaxOf(amt)))}
+                >
+                  金額から計算(10.21%)
+                </button>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  disabled={!(amt > 0)}
+                  onClick={() => applyWithheld(grossFromNet(amt))}
+                >
+                  入力した金額は入金額(手取り)→額面に直す
+                </button>
+              </div>
+              <small className="help">
+                金額には源泉徴収される前の額面(請求額)を入力します。
+                {amt > 0 && Number.isFinite(wh) && wh < amt && `入金額は${yen(amt - wh)}です。`}
+                消費税を別に請求し、税抜きの報酬に対して源泉徴収されている場合は、支払明細の源泉徴収税額を入力してください。
+              </small>
+            </>
+          )}
+        </div>
+      )}
+
       <label className="field">
         <span>摘要(内容)</span>
         <input
@@ -137,6 +233,14 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
           onChange={(e) => setDescription(e.target.value)}
         />
       </label>
+      {notExpense && (
+        <p className="warn-box">
+          {notExpense}
+          <button type="button" className="mini-btn" onClick={() => setStatus('private')}>
+            対象外にする
+          </button>
+        </p>
+      )}
 
       <label className="field">
         <span>
@@ -222,6 +326,102 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
                 </button>
               ))}
             </div>
+          )}
+          {(asset?.method === 'straight' || asset?.method === 'declining') && (
+            <>
+              <label className="field check">
+                <input
+                  type="checkbox"
+                  checked={used !== null}
+                  onChange={(e) => setUsed(e.target.checked ? { legal: String(asset.usefulLife), years: '', months: '' } : null)}
+                />
+                <span>中古で購入した(耐用年数を簡便法で計算)</span>
+              </label>
+              {used && (
+                <>
+                  <div className="life-row">
+                    <span>新品の法定耐用年数</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={2}
+                      max={50}
+                      className="life-input"
+                      value={used.legal}
+                      onChange={(e) => changeUsed({ ...used, legal: e.target.value })}
+                      aria-label="新品の法定耐用年数"
+                    />
+                    <span>年・経過</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      className="life-input"
+                      value={used.years}
+                      onChange={(e) => changeUsed({ ...used, years: e.target.value })}
+                      aria-label="経過年数"
+                    />
+                    <span>年</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={11}
+                      className="life-input"
+                      value={used.months}
+                      onChange={(e) => changeUsed({ ...used, months: e.target.value })}
+                      aria-label="経過月数"
+                    />
+                    <span>か月</span>
+                  </div>
+                  <small className="help">
+                    (法定耐用年数−経過年数)+経過年数×20%(1年未満切捨て・最低2年)→ 耐用年数{asset.usefulLife}年。例: 4年落ちの普通自動車(法定6年)は2年
+                  </small>
+                </>
+              )}
+              <label className="field check">
+                <input
+                  type="checkbox"
+                  checked={asset.disposal !== undefined}
+                  onChange={(e) =>
+                    setAsset({
+                      method: asset.method,
+                      usefulLife: asset.usefulLife,
+                      ...(e.target.checked ? { disposal: { date: todayIso(), kind: 'scrap' as const } } : {}),
+                    })
+                  }
+                />
+                <span>除却(廃棄)・売却した</span>
+              </label>
+              {asset.disposal && (
+                <>
+                  <div className="life-row">
+                    <input
+                      type="date"
+                      value={asset.disposal.date}
+                      onChange={(e) => asset.disposal && setAsset({ ...asset, disposal: { ...asset.disposal, date: e.target.value } })}
+                      aria-label="除却・売却した日"
+                    />
+                    <select
+                      value={asset.disposal.kind}
+                      onChange={(e) =>
+                        asset.disposal &&
+                        setAsset({ ...asset, disposal: { ...asset.disposal, kind: e.target.value as 'scrap' | 'sale' } })
+                      }
+                      aria-label="除却か売却か"
+                    >
+                      <option value="scrap">除却・廃棄</option>
+                      <option value="sale">売却</option>
+                    </select>
+                  </div>
+                  <small className="help">
+                    {asset.disposal.kind === 'scrap'
+                      ? 'その月までの償却費と、残りの未償却残高(固定資産除却損)を経費にします。'
+                      : 'その月までの償却費を経費にします。売却額と未償却残高の差額は事業所得ではなく譲渡所得(総合課税)になるため、このアプリでは計算しません。'}
+                  </small>
+                </>
+              )}
+            </>
           )}
           <small className="help">
             {asset === undefined

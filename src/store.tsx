@@ -2,7 +2,8 @@ import React, { createContext, useContext, useEffect, useMemo, useReducer, useRe
 import {
   Asset,
   BalanceItems,
-  DEFAULT_SETTINGS,
+  CARRY_OVER_KEYS,
+  DEFAULT_YEAR_SETTINGS,
   EMPTY_BALANCE,
   FILING_TYPES,
   Settings,
@@ -10,6 +11,7 @@ import {
   Transaction,
   TxStatus,
   YearBalances,
+  YearSettings,
 } from './types';
 
 const STORAGE_KEY = 'shinkoku-snap-v1';
@@ -24,8 +26,45 @@ export interface BackupStatus {
 
 export interface State {
   transactions: Transaction[];
-  settings: Settings;
+  /** 年分("2026" など)ごとの設定 */
+  yearSettings: Record<string, YearSettings>;
+  /** 年分ごとの期首・期末残高(期首は前年の期末を引き継ぐため、年分の設定とは別に持つ) */
+  balances: Record<string, YearBalances>;
+  aiCategorization: boolean;
   year: number;
+}
+
+/** 設定を引き継ぐ元の年分(前の年分で最も近いもの。なければ後の年分で最も近いもの) */
+export function carryOverSource(yearSettings: Record<string, YearSettings>, year: number): number | null {
+  const years = Object.keys(yearSettings).map(Number);
+  const before = years.filter((y) => y < year);
+  if (before.length > 0) return Math.max(...before);
+  const after = years.filter((y) => y > year);
+  return after.length > 0 ? Math.min(...after) : null;
+}
+
+/** 年分の設定。まだなければ近い年分から申告区分・家族・消費税の設定だけを引き継ぎ、金額は0にする */
+export function yearSettingsFor(yearSettings: Record<string, YearSettings>, year: number): YearSettings {
+  const own = yearSettings[String(year)];
+  if (own) return own;
+  const src = carryOverSource(yearSettings, year);
+  if (src === null) return DEFAULT_YEAR_SETTINGS;
+  const from = yearSettings[String(src)];
+  const out: YearSettings = { ...DEFAULT_YEAR_SETTINGS };
+  const copy = <K extends keyof YearSettings>(k: K) => {
+    out[k] = from[k];
+  };
+  CARRY_OVER_KEYS.forEach(copy);
+  return out;
+}
+
+/** 指定した年分の計算に使う設定 */
+export function settingsFor(state: State, year: number): Settings {
+  return {
+    ...yearSettingsFor(state.yearSettings, year),
+    balances: state.balances,
+    aiCategorization: state.aiCategorization,
+  };
 }
 
 type Action =
@@ -37,7 +76,7 @@ type Action =
   | { type: 'year'; year: number }
   | { type: 'replaceAll'; state: State };
 
-function reducer(state: State, action: Action): State {
+export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'add':
       return { ...state, transactions: [...state.transactions, ...action.txs] };
@@ -52,8 +91,20 @@ function reducer(state: State, action: Action): State {
           t.id === action.id ? { ...t, status: action.status, category: action.category ?? t.category } : t,
         ),
       };
-    case 'settings':
-      return { ...state, settings: { ...state.settings, ...action.patch } };
+    case 'settings': {
+      // 残高・AI判定はすべての年分で共通、それ以外は表示中の年分の設定として保存する
+      const { balances, aiCategorization, ...patch } = action.patch;
+      const key = String(state.year);
+      return {
+        ...state,
+        balances: balances ?? state.balances,
+        aiCategorization: aiCategorization ?? state.aiCategorization,
+        yearSettings:
+          Object.keys(patch).length > 0
+            ? { ...state.yearSettings, [key]: { ...yearSettingsFor(state.yearSettings, state.year), ...patch } }
+            : state.yearSettings,
+      };
+    }
     case 'year':
       return { ...state, year: action.year };
     case 'replaceAll':
@@ -66,18 +117,23 @@ function sanitizeAsset(raw: unknown): Asset | undefined {
   const a = raw as Record<string, unknown>;
   if (a.method !== 'small' && a.method !== 'lump' && a.method !== 'straight' && a.method !== 'declining') return undefined;
   const life = typeof a.usefulLife === 'number' && a.usefulLife >= 2 && a.usefulLife <= 50 ? Math.round(a.usefulLife) : 4;
-  return { method: a.method, usefulLife: life };
+  const d = (typeof a.disposal === 'object' && a.disposal !== null ? a.disposal : {}) as Record<string, unknown>;
+  const kind = d.kind === 'scrap' ? 'scrap' : d.kind === 'sale' ? 'sale' : null;
+  const disposal: Asset['disposal'] =
+    typeof d.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && kind ? { date: d.date, kind } : undefined;
+  return disposal ? { method: a.method, usefulLife: life, disposal } : { method: a.method, usefulLife: life };
 }
 
 function sanitizeTx(raw: unknown): Transaction | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const t = raw as Record<string, unknown>;
   if (typeof t.id !== 'string' || typeof t.date !== 'string' || typeof t.amount !== 'number') return null;
+  const amount = Math.abs(t.amount);
   return {
     id: t.id,
     date: t.date,
     description: typeof t.description === 'string' ? t.description : '',
-    amount: Math.abs(t.amount),
+    amount,
     type: t.type === 'income' ? 'income' : 'expense',
     category: typeof t.category === 'string' ? t.category : 'misc',
     status: t.status === 'business' || t.status === 'private' ? t.status : 'pending',
@@ -90,6 +146,10 @@ function sanitizeTx(raw: unknown): Transaction | null {
     asset: t.type === 'income' ? undefined : sanitizeAsset(t.asset),
     taxClass: TAX_CLASSES.includes(t.taxClass as TaxClass) ? (t.taxClass as TaxClass) : undefined,
     noInvoice: t.type === 'expense' && t.noInvoice === true ? true : undefined,
+    withholding:
+      t.type === 'income' && isAmount(t.withholding) && t.withholding > 0 && t.withholding < amount
+        ? Math.round(t.withholding)
+        : undefined,
   };
 }
 
@@ -119,39 +179,76 @@ function sanitizeBalances(raw: unknown): Record<string, YearBalances> {
 }
 
 /** 既定値と同じ型の値だけを採用する(古いバックアップや不正な値への対策) */
-function sanitizeSettings(raw: unknown): Settings {
-  const out: Settings = { ...DEFAULT_SETTINGS };
+function sanitizeYearSettings(raw: unknown): YearSettings {
+  const out: YearSettings = { ...DEFAULT_YEAR_SETTINGS };
   if (typeof raw !== 'object' || raw === null) return out;
   const r = raw as Record<string, unknown>;
   const o = out as unknown as Record<string, unknown>;
   // 数値・真偽値・文字列の項目(マイナスを入力できるのは株式の譲渡損益だけ)
-  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+  for (const key of Object.keys(DEFAULT_YEAR_SETTINGS)) {
     const v = r[key];
     if (typeof o[key] === 'object' || typeof v !== typeof o[key]) continue;
     if (typeof v === 'number' && !(Number.isFinite(v) && (v >= 0 || key === 'stockGains'))) continue;
     o[key] = v;
   }
-  if (!FILING_TYPES.includes(out.filingType)) out.filingType = DEFAULT_SETTINGS.filingType;
-  if (!['special', 'simplified', 'general'].includes(out.ctMethod)) out.ctMethod = DEFAULT_SETTINGS.ctMethod;
+  if (!FILING_TYPES.includes(out.filingType)) out.filingType = DEFAULT_YEAR_SETTINGS.filingType;
+  if (!['special', 'simplified', 'general'].includes(out.ctMethod)) out.ctMethod = DEFAULT_YEAR_SETTINGS.ctMethod;
   if (!(Number.isInteger(out.ctSimplifiedType) && out.ctSimplifiedType >= 1 && out.ctSimplifiedType <= 6))
-    out.ctSimplifiedType = DEFAULT_SETTINGS.ctSimplifiedType;
+    out.ctSimplifiedType = DEFAULT_YEAR_SETTINGS.ctSimplifiedType;
+  if (![0, 3, 4, 5].includes(out.businessTaxRate)) out.businessTaxRate = DEFAULT_YEAR_SETTINGS.businessTaxRate;
+  out.familyWorkers = Math.min(10, Math.round(out.familyWorkers));
   out.specificRelativeIncomes = Array.isArray(r.specificRelativeIncomes)
     ? r.specificRelativeIncomes.filter(isAmount).slice(0, 10)
     : [];
-  out.balances = sanitizeBalances(r.balances);
+  return out;
+}
+
+function sanitizeYearSettingsMap(raw: unknown): Record<string, YearSettings> {
+  const out: Record<string, YearSettings> = {};
+  if (typeof raw !== 'object' || raw === null) return out;
+  for (const [year, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (/^\d{4}$/.test(year)) out[year] = sanitizeYearSettings(v);
+  }
   return out;
 }
 
 export function sanitizeState(raw: unknown): State {
-  const fallback: State = { transactions: [], settings: { ...DEFAULT_SETTINGS }, year: new Date().getFullYear() };
+  const fallback: State = {
+    transactions: [],
+    yearSettings: {},
+    balances: {},
+    aiCategorization: false,
+    year: new Date().getFullYear(),
+  };
   if (typeof raw !== 'object' || raw === null) return fallback;
   const r = raw as Record<string, unknown>;
   const txs = Array.isArray(r.transactions)
     ? r.transactions.map(sanitizeTx).filter((t): t is Transaction => t !== null)
     : [];
-  const settings = sanitizeSettings(r.settings);
   const year = typeof r.year === 'number' && r.year >= 2000 && r.year <= 2100 ? r.year : fallback.year;
-  return { transactions: txs, settings, year };
+
+  if (!('yearSettings' in r) && typeof r.settings === 'object' && r.settings !== null) {
+    // 旧形式(設定がすべての年分で共通)のデータ・バックアップ。計算結果が変わらないよう、
+    // 取引のある年分と表示中の年分に同じ設定をコピーする
+    const legacy = r.settings as Record<string, unknown>;
+    const ys = sanitizeYearSettings(legacy);
+    const years = new Set([String(year), ...txs.map((t) => t.date.slice(0, 4))].filter((y) => /^\d{4}$/.test(y)));
+    return {
+      transactions: txs,
+      yearSettings: Object.fromEntries([...years].map((y) => [y, { ...ys }])),
+      balances: sanitizeBalances(legacy.balances),
+      aiCategorization: legacy.aiCategorization === true,
+      year,
+    };
+  }
+
+  return {
+    transactions: txs,
+    yearSettings: sanitizeYearSettingsMap(r.yearSettings),
+    balances: sanitizeBalances(r.balances),
+    aiCategorization: r.aiCategorization === true,
+    year,
+  };
 }
 
 function loadInitial(): State {
@@ -198,6 +295,12 @@ export interface Actions {
 
 interface StoreValue {
   state: State;
+  /** 表示中の年分の設定 */
+  settings: Settings;
+  /** 指定した年分の設定(取引の日付の年分など) */
+  settingsFor: (year: number) => Settings;
+  /** 表示中の年分の設定がまだなく、引き継いで表示している元の年分(設定があれば null) */
+  carriedFrom: number | null;
   actions: Actions;
   backup: BackupStatus;
   /** localStorage への保存に失敗している(容量超過など) */
@@ -224,9 +327,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // 取引・設定の変更日時を記録する(起動直後の読み込みは変更に数えない)
   const initial = useRef(state);
   useEffect(() => {
-    if (state.transactions === initial.current.transactions && state.settings === initial.current.settings) return;
+    const i = initial.current;
+    if (
+      state.transactions === i.transactions &&
+      state.yearSettings === i.yearSettings &&
+      state.balances === i.balances &&
+      state.aiCategorization === i.aiCategorization
+    )
+      return;
     setBackup((b) => ({ ...b, lastChangeAt: Date.now() }));
-  }, [state.transactions, state.settings]);
+  }, [state.transactions, state.yearSettings, state.balances, state.aiCategorization]);
 
   useEffect(() => {
     try {
@@ -260,7 +370,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
-  const value = useMemo(() => ({ state, actions, backup, saveFailed }), [state, actions, backup, saveFailed]);
+  const settings = useMemo(
+    () => settingsFor(state, state.year),
+    // 取引や表示以外の変更で設定のオブジェクトが変わらないよう、設定に関わる値だけに依存する
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state.yearSettings, state.balances, state.aiCategorization, state.year],
+  );
+  const value = useMemo(
+    () => ({
+      state,
+      settings,
+      settingsFor: (year: number) => settingsFor(state, year),
+      carriedFrom: String(state.year) in state.yearSettings ? null : carryOverSource(state.yearSettings, state.year),
+      actions,
+      backup,
+      saveFailed,
+    }),
+    [state, settings, actions, backup, saveFailed],
+  );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
 

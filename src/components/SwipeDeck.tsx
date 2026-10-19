@@ -3,6 +3,8 @@ import { Transaction } from '../types';
 import { categoriesOf, guessCategory } from '../data/categories';
 import { fullDate, yen } from '../lib/format';
 import { ASSET_THRESHOLD } from '../lib/tax';
+import { roundGrossFromNet } from '../lib/withholding';
+import { nonExpenseWarning } from '../lib/nonExpense';
 
 interface SwipeDeckProps {
   deck: Transaction[];
@@ -86,6 +88,8 @@ export function SwipeDeck({ deck, onDecide, canUndo, onUndo }: SwipeDeckProps) {
             if (isLeaving) cls += leaving.dir === 1 ? ' fly-right' : ' fly-left';
             const yesOpacity = isLeaving && leaving.dir === 1 ? 1 : isTop ? Math.min(1, Math.max(0, drag.dx) / THRESHOLD) : 0;
             const noOpacity = isLeaving && leaving.dir === -1 ? 1 : isTop ? Math.min(1, Math.max(0, -drag.dx) / THRESHOLD) : 0;
+            const netHint = t.type === 'income' && !t.withholding ? roundGrossFromNet(t.amount) : null;
+            const notExpense = t.type === 'expense' ? nonExpenseWarning(t.description) : null;
 
             return (
               <div
@@ -124,9 +128,20 @@ export function SwipeDeck({ deck, onDecide, canUndo, onUndo }: SwipeDeckProps) {
                     ))}
                   </select>
                 </div>
-                {t.type === 'expense' && t.amount >= ASSET_THRESHOLD && !t.asset && (
+                {notExpense && (
+                  <div className="scard-note danger">
+                    <strong>経費にならない可能性があります。</strong>
+                    {notExpense}(左にスワイプで対象外)
+                  </div>
+                )}
+                {t.type === 'expense' && t.amount >= ASSET_THRESHOLD && !t.asset && !notExpense && (
                   <div className="scard-note">
                     10万円以上の機材は減価償却が必要な場合あり。計上後に「取引」で設定できます
+                  </div>
+                )}
+                {netHint && (
+                  <div className="scard-note">
+                    額面{yen(netHint.gross)}から源泉徴収({yen(netHint.withholding)})された入金かもしれません。計上後に「取引」で額面に直してください
                   </div>
                 )}
                 <div className="scard-hint">

@@ -11,3 +11,10 @@ createRoot(document.getElementById('root')!).render(
     </StoreProvider>
   </React.StrictMode>,
 );
+
+// オフラインでも起動できるよう、本番ビルドだけ Service Worker を登録する
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+  });
+}

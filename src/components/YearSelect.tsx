@@ -8,6 +8,7 @@ export function YearSelect() {
     const y = Number(t.date.slice(0, 4));
     if (y >= 2000 && y <= 2100) years.add(y);
   }
+  for (const y of Object.keys(state.yearSettings)) years.add(Number(y));
   const sorted = [...years].sort((a, b) => b - a);
 
   return (

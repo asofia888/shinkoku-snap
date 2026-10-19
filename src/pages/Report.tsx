@@ -9,10 +9,12 @@ import { YearSelect } from '../components/YearSelect';
 import { ConsumptionTaxCard } from '../components/report/ConsumptionTaxCard';
 import { BalanceSheetCard } from '../components/report/BalanceSheetCard';
 import { assetLabel, FILING_LABEL } from '../types';
+import { roundGrossFromNet } from '../lib/withholding';
+import { nonExpenseWarning } from '../lib/nonExpense';
 
 export function Report() {
-  const { state } = useStore();
-  const { settings, year } = state;
+  const { state, settings } = useStore();
+  const { year } = state;
   const calc = useMemo(
     () => computeTax(state.transactions, settings, year),
     [state.transactions, settings, year],
@@ -37,6 +39,9 @@ export function Report() {
   const hasMisc = settings.miscRevenue > 0;
   const hasStock = settings.stockGains !== 0 || settings.stockDividends > 0;
   const hasOtherIncome = hasSalary || hasRealEstate || hasMisc || hasStock;
+  const hasCarry =
+    calc.lossCarryforward > 0 || calc.stockLossCarryforward > 0 || calc.lossToCarry > 0 || calc.stockLossToCarry > 0;
+  const showIncomeTotal = hasOtherIncome || hasCarry;
   const yearTxs = state.transactions.filter(
     (t) => t.status === 'business' && t.type === 'expense' && t.date.startsWith(`${year}-`),
   );
@@ -45,6 +50,18 @@ export function Report() {
     (t) => !t.asset && t.amount >= ASSET_THRESHOLD && (t.category === 'supplies' || t.category === 'misc'),
   ).length;
   const smallAssetOnWhite = ft === 'white' && yearTxs.some((t) => t.asset?.method === 'small');
+  // 経費に計上したもののうち、所得控除の対象や個人の税金など経費にならない可能性があるもの
+  const nonExpenses = yearTxs.filter((t) => nonExpenseWarning(t.description) !== null);
+  // 源泉徴収後の入金額(手取り)のまま計上しているように見える売上
+  const possibleNetSales = state.transactions.filter(
+    (t) =>
+      t.status === 'business' &&
+      t.type === 'income' &&
+      t.category === 'sales' &&
+      !t.withholding &&
+      t.date.startsWith(`${year}-`) &&
+      roundGrossFromNet(t.amount) !== null,
+  ).length;
   const depreciationTotal = calc.assets.reduce((sum, a) => sum + a.businessDepreciation, 0);
   // 売上原価を別に表示する場合は、仕入高を経費の一覧から外す
   const expenseRows = calc.cogs ? calc.expensesByCategory.filter((e) => e.category !== 'purchases') : calc.expensesByCategory;
@@ -86,6 +103,36 @@ export function Report() {
         <p className="warn-box">
           10万円以上の消耗品費・雑費が{possibleAssets}
           件あります。パソコンなどの機材なら、原則として購入した年に全額を経費にできません。「取引」タブで該当の取引を開き、減価償却の扱いを設定してください。
+        </p>
+      )}
+      {nonExpenses.length > 0 && (
+        <p className="warn-box">
+          経費にならない可能性がある支払いが{nonExpenses.length}件、経費に計上されています(
+          {nonExpenses
+            .slice(0, 3)
+            .map((t) => t.description)
+            .join('、')}
+          {nonExpenses.length > 3 && 'など'}
+          )。国民年金・国民健康保険・生命保険料・ふるさと納税・医療費などは経費ではなく所得控除の対象で、所得税・住民税は経費になりません。「取引」タブで対象外にし、所得控除は「設定」に入力してください。
+        </p>
+      )}
+      {calc.smallAssetTotal > 3_000_000 && (
+        <p className="warn-box">
+          少額減価償却資産の特例で全額を経費にした資産が合計{yen(calc.smallAssetTotal)}
+          あります。この特例は1年で合計300万円まで(年の途中で開業した場合は月割り)です。超えた分は定額法などに変更してください。
+        </p>
+      )}
+      {ft === 'white' && calc.familySalaryExcluded > 0 && (
+        <p className="warn-box">
+          白色申告では、専従者に支払った給与({yen(calc.familySalaryExcluded)}
+          )は経費になりません。代わりに事業専従者控除(配偶者86万円・その他1人50万円まで)を差し引きます。
+          {settings.familySpouseWorker || settings.familyWorkers > 0 ? '' : '「設定」で事業専従者を入力してください。'}
+        </p>
+      )}
+      {possibleNetSales > 0 && (
+        <p className="warn-box">
+          源泉徴収された後の入金額(手取り)で計上しているように見える売上が{possibleNetSales}
+          件あります。売上は源泉徴収される前の額面で計上し、源泉徴収税額は取引の編集画面で入力してください。手取りのままだと売上が少なくなり、源泉徴収税額も差し引けません。
         </p>
       )}
       {smallAssetOnWhite && (
@@ -141,19 +188,25 @@ export function Report() {
               <td>差引金額</td>
               <td>{yen(calc.profit)}</td>
             </tr>
+            {calc.familyDeduction > 0 && (
+              <tr>
+                <td>事業専従者控除</td>
+                <td>−{yen(calc.familyDeduction).slice(1)}</td>
+              </tr>
+            )}
             <tr>
               <td>青色申告特別控除</td>
               <td>−{yen(calc.blueDeduction).slice(1)}</td>
             </tr>
             <tr className="strong total">
-              <td>{hasOtherIncome ? '事業所得' : '事業所得(合計所得金額)'}</td>
+              <td>{showIncomeTotal ? '事業所得' : '事業所得(合計所得金額)'}</td>
               <td>{yen(calc.businessIncome)}</td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      {hasOtherIncome && (
+      {showIncomeTotal && (
         <div className="card table-card">
           <h3>所得の合計</h3>
           <table>
@@ -199,10 +252,28 @@ export function Report() {
                 <td>合計所得金額</td>
                 <td>{yen(calc.totalIncome)}</td>
               </tr>
+              {calc.lossCarryforward > 0 && (
+                <tr>
+                  <td>純損失の繰越控除</td>
+                  <td>−{yen(calc.lossCarryforward).slice(1)}</td>
+                </tr>
+              )}
+              {calc.stockLossCarryforward > 0 && (
+                <tr>
+                  <td>上場株式等の譲渡損失の繰越控除</td>
+                  <td>−{yen(calc.stockLossCarryforward).slice(1)}</td>
+                </tr>
+              )}
             </tbody>
           </table>
-          {hasStock && settings.stockGains + settings.stockDividends < 0 && (
-            <p className="help">株式の損失は翌年以降3年間繰り越せますが、このアプリでは繰越控除を計算していません。</p>
+          {(calc.lossToCarry > 0 || calc.stockLossToCarry > 0) && (
+            <p className="help">
+              翌年以後に繰り越せる損失:
+              {calc.lossToCarry > 0 && ` 純損失 ${yen(calc.lossToCarry)}`}
+              {calc.stockLossToCarry > 0 && ` 上場株式等の譲渡損失 ${yen(calc.stockLossToCarry)}`}
+              。繰り越すには確定申告書第四表(損失申告用)などを期限内に提出し、翌年分の「設定」に入力してください(3年以内)。
+              {ft === 'white' && settings.carriedLoss === 0 && calc.generalIncome < 0 && '白色申告の事業の赤字は原則として繰り越せません。'}
+            </p>
           )}
         </div>
       )}
@@ -219,7 +290,11 @@ export function Report() {
                     <small className="asset-detail">
                       {fullDate(a.date)}取得・取得価額{yen(a.cost)}・{assetLabel(a.asset)}
                       {a.businessRatio < 100 && `・償却費${yen(a.depreciation)}のうち事業分${a.businessRatio}%`}
-                      ・期末残高{yen(a.bookValue)}
+                      {a.disposedValue > 0 && a.asset.disposal
+                        ? a.asset.disposal.kind === 'scrap'
+                          ? `・${fullDate(a.asset.disposal.date)}に除却(未償却残高${yen(a.disposedValue)}のうち${yen(a.disposalLoss)}を固定資産除却損に計上)`
+                          : `・${fullDate(a.asset.disposal.date)}に売却(未償却残高${yen(a.disposedValue)}。譲渡所得はこのアプリでは計算しないため別に申告してください)`
+                        : `・期末残高${yen(a.bookValue)}`}
                     </small>
                   </td>
                   <td>{yen(a.businessDepreciation)}</td>
@@ -280,8 +355,20 @@ export function Report() {
                 </tr>
               </>
             )}
+            {calc.housingLoanCredit > 0 && (
+              <>
+                <tr>
+                  <td>算出税額</td>
+                  <td>{yen(calc.computedTax)}</td>
+                </tr>
+                <tr>
+                  <td>住宅借入金等特別控除</td>
+                  <td>−{yen(calc.housingLoanCredit).slice(1)}</td>
+                </tr>
+              </>
+            )}
             <tr>
-              <td>所得税</td>
+              <td>{calc.housingLoanCredit > 0 ? '差引所得税額(基準所得税額)' : '所得税'}</td>
               <td>{yen(calc.incomeTax)}</td>
             </tr>
             <tr>
@@ -294,12 +381,35 @@ export function Report() {
             </tr>
             {calc.withholding > 0 && (
               <tr>
-                <td>源泉徴収税額</td>
+                <td>
+                  源泉徴収税額
+                  {calc.withholdingFromTxs > 0 && (
+                    <small className="asset-detail">うち取引に入力した報酬の分 {yen(calc.withholdingFromTxs)}</small>
+                  )}
+                </td>
                 <td>−{yen(calc.withholding).slice(1)}</td>
               </tr>
             )}
+            {calc.prepaidTax > 0 && (
+              <>
+                <tr>
+                  <td>申告納税額(100円未満切捨て)</td>
+                  <td>{yen(calc.declaredTax)}</td>
+                </tr>
+                <tr>
+                  <td>予定納税額(第1期・第2期)</td>
+                  <td>−{yen(calc.prepaidTax).slice(1)}</td>
+                </tr>
+              </>
+            )}
             <tr className={`strong total ${refund ? 'pos-row' : ''}`}>
-              <td>{refund ? '還付される税金' : '申告納税額(100円未満切捨て)'}</td>
+              <td>
+                {refund
+                  ? '還付される税金'
+                  : calc.prepaidTax > 0
+                    ? '第3期分の納める税金(100円未満切捨て)'
+                    : '申告納税額(100円未満切捨て)'}
+              </td>
               <td>{yen(Math.abs(calc.finalTax))}</td>
             </tr>
           </tbody>
@@ -313,11 +423,24 @@ export function Report() {
         <table>
           <tbody>
             <tr>
-              <td>住民税(概算: 所得割10%{hasStock && '・上場株式等5%'}+均等割)</td>
+              <td>
+                住民税(概算)
+                <small className="asset-detail">
+                  所得割{yen(calc.resident.incomeLevy)}
+                  {calc.resident.adjustment > 0 && ` − 調整控除${yen(calc.resident.adjustment)}`}
+                  {calc.resident.housingLoanCredit > 0 && ` − 住宅ローン控除${yen(calc.resident.housingLoanCredit)}`}
+                  {calc.resident.donationCredit > 0 && ` − 寄附金税額控除${yen(calc.resident.donationCredit)}`}
+                  {` + 均等割${yen(calc.resident.perCapita)}`}
+                </small>
+              </td>
               <td>{yen(calc.residentTax)}</td>
             </tr>
             <tr>
-              <td>個人事業税(概算: 税率5%の業種)</td>
+              <td>
+                {settings.businessTaxRate > 0
+                  ? `個人事業税(概算: 税率${settings.businessTaxRate}%)`
+                  : '個人事業税(法定業種に当たらないため対象外)'}
+              </td>
               <td>{yen(calc.businessTax)}</td>
             </tr>
           </tbody>

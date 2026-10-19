@@ -1,10 +1,16 @@
 import { categoryLabel } from '../data/categories';
-import { assetLabel, Transaction } from '../types';
+import { assetLabel, Transaction, TxType } from '../types';
 
 export interface ParsedRow {
   date: string;
   description: string;
   amount: number;
+}
+
+export interface ParsedCsv {
+  rows: ParsedRow[];
+  /** 見出しに入金・出金の列や残高の列がある(銀行明細) */
+  bank: boolean;
 }
 
 /** カンマ区切り(ダブルクォート対応)で1行を分割する */
@@ -85,9 +91,10 @@ function detectSplitColumns(cells: string[]): SplitColumns | null {
  * 各行について、日付らしいセル → 金額らしいセル → 残りで最長のテキストを摘要とする。
  * 見出し行に「出金」「入金」の列があれば、出金をマイナス・入金をプラスの金額として読む。
  */
-export function parseCsv(text: string): ParsedRow[] {
+export function parseCsv(text: string): ParsedCsv {
   const rows: ParsedRow[] = [];
   let split: SplitColumns | null = null;
+  let bank = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
@@ -100,6 +107,7 @@ export function parseCsv(text: string): ParsedRow[] {
     if (dateIdx < 0) {
       // 日付のない行は見出し行の候補
       split = detectSplitColumns(cells) ?? split;
+      if (split || cells.some((c) => BALANCE_HEADER.test(c))) bank = true;
       continue;
     }
     const date = parseDateCell(cells[dateIdx]);
@@ -130,7 +138,37 @@ export function parseCsv(text: string): ParsedRow[] {
 
     if (date && amount !== null) rows.push({ date, description: desc || '取引', amount });
   }
-  return rows;
+  return { rows, bank };
+}
+
+/**
+ * sign: マイナス=支出 / プラス=収入(銀行明細など)
+ * expense: すべて支出(クレジットカード明細など)
+ * income: すべて収入(売上一覧など)
+ */
+export type AmountMode = 'sign' | 'expense' | 'income';
+
+export function rowType(r: ParsedRow, mode: AmountMode): TxType {
+  return mode === 'income' || (mode === 'sign' && r.amount > 0) ? 'income' : 'expense';
+}
+
+/**
+ * 金額の扱いの初期値。銀行明細(入出金・残高の列がある)やマイナスが多い明細は符号で収入・支出を分け、
+ * それ以外はクレジットカード明細とみなして支出にする(カード明細のマイナスは返品・返金)。
+ */
+export function defaultAmountMode(csv: ParsedCsv): AmountMode {
+  if (csv.bank) return 'sign';
+  const negatives = csv.rows.filter((r) => r.amount < 0).length;
+  return negatives * 2 >= csv.rows.length ? 'sign' : 'expense';
+}
+
+/**
+ * 「すべて支出」「すべて収入」のとき、符号が逆の行(カードの返品・返金、売上の取消など)は取り込まずに分ける。
+ * 取引の金額はプラスだけなので、返品は元の購入を修正して反映する。
+ */
+export function splitRefunds(rows: ParsedRow[], mode: AmountMode): { rows: ParsedRow[]; refunds: ParsedRow[] } {
+  if (mode === 'sign') return { rows, refunds: [] };
+  return { rows: rows.filter((r) => r.amount > 0), refunds: rows.filter((r) => r.amount < 0) };
 }
 
 /** 同じ取引かどうかの判定キー(日付・金額・摘要が一致) */
@@ -148,7 +186,8 @@ export function excludeDuplicates(
 ): { fresh: ParsedRow[]; duplicates: number } {
   const remaining = new Map<string, number>();
   for (const t of existing) {
-    const k = txKey(t.date, t.amount, t.description);
+    // 源泉徴収を入力した収入は額面で登録されているので、明細の入金額(手取り)と突き合わせる
+    const k = txKey(t.date, t.amount - (t.withholding ?? 0), t.description);
     remaining.set(k, (remaining.get(k) ?? 0) + 1);
   }
   const fresh: ParsedRow[] = [];
@@ -174,13 +213,14 @@ export async function readFileText(file: File): Promise<string> {
 const STATUS_LABEL: Record<string, string> = { pending: '未仕分け', business: '計上', private: '対象外' };
 
 export function transactionsToCsv(transactions: Transaction[]): string {
-  const header = ['日付', '種別', '摘要', '金額', '勘定科目', '状態', '事業按分(%)', '減価償却', 'メモ'];
+  const header = ['日付', '種別', '摘要', '金額', '源泉徴収税額', '勘定科目', '状態', '事業按分(%)', '減価償却', 'メモ'];
   const lines = transactions.map((t) =>
     [
       t.date,
       t.type === 'income' ? '収入' : '支出',
       `"${t.description.replace(/"/g, '""')}"`,
       t.amount,
+      t.withholding ?? '',
       categoryLabel(t.category),
       STATUS_LABEL[t.status] ?? t.status,
       t.type === 'expense' ? t.businessRatio : 100,
@@ -192,12 +232,26 @@ export function transactionsToCsv(transactions: Transaction[]): string {
   return '\ufeff' + [header.join(','), ...lines].join('\r\n');
 }
 
+/** iPhone・iPad(iPadOS の Safari は Mac として名乗るためタッチ対応で判定) */
+function isIOS(): boolean {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
 export function downloadText(filename: string, text: string, mime = 'text/csv'): void {
   const blob = new Blob([text], { type: `${mime};charset=utf-8` });
+  // iOS(特にホーム画面に追加したアプリ)ではダウンロードリンクが動かないことがあるため、共有シートから「ファイルに保存」してもらう
+  const file = new File([blob], filename, { type: blob.type });
+  if (isIOS() && navigator.canShare?.({ files: [file] })) {
+    navigator.share({ files: [file], title: filename }).catch(() => undefined);
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  // すぐに解放するとダウンロードが始まる前に失敗するブラウザがあるため、少し待ってから解放する
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

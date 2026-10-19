@@ -1,11 +1,12 @@
 import { useMemo, useRef } from 'react';
 import { sanitizeState, useStore } from '../store';
-import { DEFAULT_SETTINGS, FILING_LABEL, FILING_TYPES, FilingType } from '../types';
+import { FILING_LABEL, FILING_TYPES, FilingType } from '../types';
 import { makeDemoData } from '../lib/demo';
 import { readFileText } from '../lib/csv';
 import { downloadBackup } from '../lib/backup';
 import { fullDate, isoDate } from '../lib/format';
 import {
+  baseRevenueOf,
   blueDeductionLimit,
   businessRevenueOf,
   computeTax,
@@ -15,6 +16,15 @@ import {
 import { SIMPLIFIED_TYPES } from '../lib/consumptionTax';
 import { NumField } from '../components/NumField';
 import { BalanceFields } from '../components/BalanceFields';
+import { YearSelect } from '../components/YearSelect';
+
+/** 個人事業税の税率と主な業種 */
+const BUSINESS_TAX_RATES: { rate: number; label: string }[] = [
+  { rate: 5, label: '5%: 物品販売・飲食店・不動産貸付・デザイン・コンサルタント・広告・写真・士業など(多くの業種)' },
+  { rate: 4, label: '4%: 畜産業・水産業など(第2種事業)' },
+  { rate: 3, label: '3%: あんま・マッサージ・はり・きゅうなど' },
+  { rate: 0, label: '対象外: 法定業種に当たらない(文筆業・作家・芸術家など)' },
+];
 
 const FILING_HELP: Record<FilingType, string> = {
   blue75:
@@ -26,14 +36,19 @@ const FILING_HELP: Record<FilingType, string> = {
 };
 
 export function Settings() {
-  const { state, actions, backup } = useStore();
-  const s = state.settings;
+  const { state, settings: s, settingsFor, carriedFrom, actions, backup } = useStore();
   const limitMan = dependentIncomeLimit(state.year) / 10_000;
   // 所得の上限に相当する給与収入(給与だけの場合)
   const salaryLimitMan = state.year >= 2026 ? 136 : state.year === 2025 ? 123 : 103;
   const calc = useMemo(() => computeTax(state.transactions, s, state.year), [state.transactions, s, state.year]);
   const spouseItem = calc.deductionItems.find((d) => d.label === '配偶者控除' || d.label === '配偶者特別控除');
-  const prior2Revenue = businessRevenueOf(state.transactions, state.year - 2);
+  // 前年分の計算で生じた、本年に繰り越せる損失
+  const prevCalc = useMemo(
+    () => computeTax(state.transactions, settingsFor(state.year - 1), state.year - 1),
+    [state.transactions, settingsFor, state.year],
+  );
+  const prior2FromTxs = businessRevenueOf(state.transactions, state.year - 2);
+  const prior2Revenue = baseRevenueOf(state.transactions, s, state.year);
   const relatives = s.specificRelativeIncomes;
   const setRelatives = (list: number[]) => actions.patchSettings({ specificRelativeIncomes: list });
   const fileRef = useRef<HTMLInputElement>(null);
@@ -72,7 +87,9 @@ export function Settings() {
     if (!confirm('すべての取引と設定を削除します。この操作は元に戻せません。よろしいですか?')) return;
     actions.replaceAll({
       transactions: [],
-      settings: { ...DEFAULT_SETTINGS },
+      yearSettings: {},
+      balances: {},
+      aiCategorization: false,
       year: new Date().getFullYear(),
     });
   };
@@ -81,7 +98,20 @@ export function Settings() {
     <div className="page">
       <header className="page-head">
         <h1>設定</h1>
+        <YearSelect />
       </header>
+
+      <p className="help year-note">
+        申告区分・所得・控除・消費税の設定は<strong>{state.year}年分</strong>
+        のものです。年分ごとに保存されるので、ほかの年分の計算は変わりません。
+      </p>
+      {carriedFrom !== null && (
+        <p className="warn-box">
+          {state.year}年分の設定はまだありません。{carriedFrom}
+          年分から申告区分・家族・消費税の設定だけを引き継いで表示しています(金額は0円)。内容を確認して入力すると、{state.year}
+          年分の設定として保存されます。
+        </p>
+      )}
 
       <div className="card">
         <h3>申告区分</h3>
@@ -191,6 +221,12 @@ export function Settings() {
           onChange={(v) => actions.patchSettings({ lifeInsurance: v })}
         />
         <NumField
+          label="支払った地震保険料(円)"
+          help="自宅などの地震保険料の年間支払額。控除額は自動計算されます(所得税は最大5万円、住民税は半額で最大2.5万円)。旧長期損害保険料は「その他の所得控除」に"
+          value={s.earthquakeInsurance}
+          onChange={(v) => actions.patchSettings({ earthquakeInsurance: v })}
+        />
+        <NumField
           label="支払った医療費(円)"
           help="控除額は自動計算されます(10万円または所得の5%を超えた分)"
           value={s.medical}
@@ -198,7 +234,7 @@ export function Settings() {
         />
         <NumField
           label="寄附金・ふるさと納税(円)"
-          help="控除額は自動計算されます(寄附額−2,000円)"
+          help="ふるさと納税として計算します。所得税は寄附金控除(寄附額−2,000円)、住民税は基本分+特例分の税額控除を自動計算します。確定申告をするとワンストップ特例は使えないため、すべての寄附を入力してください"
           value={s.donation}
           onChange={(v) => actions.patchSettings({ donation: v })}
         />
@@ -227,9 +263,11 @@ export function Settings() {
               <span>配偶者が70歳以上({state.year}年12月31日時点)</span>
             </label>
             <p className="help">
-              {spouseItem
-                ? `→ ${spouseItem.label} ${spouseItem.amount.toLocaleString('ja-JP')}円が適用されます`
-                : '→ 配偶者またはご本人の所得が上限を超えるため、配偶者控除・配偶者特別控除は受けられません'}
+              {s.familySpouseWorker
+                ? '→ 配偶者が事業専従者のため、配偶者控除・配偶者特別控除は受けられません'
+                : spouseItem
+                  ? `→ ${spouseItem.label} ${spouseItem.amount.toLocaleString('ja-JP')}円が適用されます`
+                  : '→ 配偶者またはご本人の所得が上限を超えるため、配偶者控除・配偶者特別控除は受けられません'}
             </p>
           </>
         )}
@@ -296,24 +334,129 @@ export function Settings() {
         />
         <NumField
           label="その他の所得控除(円)"
-          help="寡婦・ひとり親・障害者・勤労学生控除などの合計"
+          help="寡婦・ひとり親・障害者・勤労学生控除などの合計(住民税も同じ額で概算します)"
           value={s.otherDeductions}
           onChange={(v) => actions.patchSettings({ otherDeductions: v })}
         />
       </div>
 
       <div className="card">
-        <h3>源泉徴収</h3>
+        <h3>事業専従者(家族従業員)</h3>
+        <p className="help">
+          生計を一にする15歳以上の親族で、1年のうち6か月を超えて事業に専ら従事している人。専従者は配偶者控除・扶養控除の対象になりません。
+          {s.filingType === 'white'
+            ? '白色申告では給与を経費にできない代わりに、事業専従者控除(配偶者86万円・その他1人50万円まで)を自動で差し引きます。'
+            : '青色申告では「青色事業専従者給与に関する届出書」の範囲で支払った給与を、勘定科目「専従者給与」で記録すると経費になります。'}
+        </p>
+        <label className="field check">
+          <input
+            type="checkbox"
+            checked={s.familySpouseWorker}
+            onChange={(e) => actions.patchSettings({ familySpouseWorker: e.target.checked })}
+          />
+          <span>配偶者が事業専従者</span>
+        </label>
         <NumField
-          label="報酬の源泉徴収税額の合計(円)"
-          help="支払調書・支払明細に記載された源泉徴収税額(報酬の10.21%など)"
+          label="配偶者以外の事業専従者の人数"
+          value={s.familyWorkers}
+          onChange={(v) => actions.patchSettings({ familyWorkers: Math.min(10, v) })}
+        />
+        {calc.familyDeduction > 0 && (
+          <p className="help">→ 事業専従者控除 {calc.familyDeduction.toLocaleString('ja-JP')}円を差し引きます</p>
+        )}
+      </div>
+
+      <div className="card">
+        <h3>源泉徴収・予定納税</h3>
+        <p className="help">
+          報酬の源泉徴収税額は、取引の編集画面で売上ごとに入力すると自動で集計されます(
+          {state.year}年分は{calc.withholdingFromTxs.toLocaleString('ja-JP')}円)。
+        </p>
+        <NumField
+          label="取引に入力していない報酬の源泉徴収税額(円)"
+          help="支払調書・支払明細の源泉徴収税額のうち、取引ごとに入力していない分。取引に入力した分と二重にならないようにしてください"
           value={s.withholding}
           onChange={(v) => actions.patchSettings({ withholding: v })}
+        />
+        <NumField
+          label="予定納税額(円)"
+          help="7月・11月に納めた所得税の予定納税(第1期・第2期)の合計。前年の申告納税額が15万円以上だと、6月ごろ税務署から通知が届きます"
+          value={s.prepaidTax}
+          onChange={(v) => actions.patchSettings({ prepaidTax: v })}
         />
       </div>
 
       <div className="card">
+        <h3>住宅ローン控除・損失の繰越</h3>
+        <NumField
+          label="住宅借入金等特別控除額(円)"
+          help="「(特定増改築等)住宅借入金等特別控除額の計算明細書」で計算した控除額。所得税から引ききれない分は住民税から差し引きます(所得税の課税所得の5%・97,500円まで)"
+          value={s.housingLoanCredit}
+          onChange={(v) => actions.patchSettings({ housingLoanCredit: v })}
+        />
+        <NumField
+          label="前年から繰り越された純損失(円)"
+          help="青色申告をした年の事業などの赤字のうち、まだ差し引いていない額(前年の確定申告書第四表の「翌年以後に繰り越す損失額」)。3年を過ぎた分は含めません"
+          value={s.carriedLoss}
+          onChange={(v) => actions.patchSettings({ carriedLoss: v })}
+        />
+        {prevCalc.lossToCarry > 0 && prevCalc.lossToCarry !== s.carriedLoss && (
+          <p className="warn-box">
+            {state.year - 1}年分の計算では、翌年に繰り越せる純損失が{prevCalc.lossToCarry.toLocaleString('ja-JP')}円あります。
+            <button type="button" className="mini-btn" onClick={() => actions.patchSettings({ carriedLoss: prevCalc.lossToCarry })}>
+              この金額を入力
+            </button>
+          </p>
+        )}
+        <NumField
+          label="前年から繰り越された上場株式等の譲渡損失(円)"
+          help="確定申告で繰り越した上場株式等の譲渡損失のうち、まだ差し引いていない額(3年以内)。株式等の譲渡・配当所得から差し引きます"
+          value={s.carriedStockLoss}
+          onChange={(v) => actions.patchSettings({ carriedStockLoss: v })}
+        />
+        {prevCalc.stockLossToCarry > 0 && prevCalc.stockLossToCarry !== s.carriedStockLoss && (
+          <p className="warn-box">
+            {state.year - 1}年分の計算では、翌年に繰り越せる上場株式等の譲渡損失が
+            {prevCalc.stockLossToCarry.toLocaleString('ja-JP')}円あります。
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => actions.patchSettings({ carriedStockLoss: prevCalc.stockLossToCarry })}
+            >
+              この金額を入力
+            </button>
+          </p>
+        )}
+      </div>
+
+      <div className="card">
+        <h3>個人事業税</h3>
+        <label className="field">
+          <span>業種と税率</span>
+          <select
+            value={s.businessTaxRate}
+            onChange={(e) => actions.patchSettings({ businessTaxRate: Number(e.target.value) })}
+          >
+            {BUSINESS_TAX_RATES.map((b) => (
+              <option key={b.rate} value={b.rate}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="help">
+          事業主控除290万円を差し引いて概算します。プログラマー・ライターなど業種の判断が分かれる場合は、都道府県税事務所に確認してください。
+        </p>
+      </div>
+
+      <div className="card">
         <h3>消費税(インボイス)</h3>
+        <NumField
+          label={`${state.year - 2}年(2年前)の事業の収入金額(円)`}
+          help={`消費税の納税義務と、簡易簿記の青色申告特別控除(2027年分から)の判定に使います。空欄なら登録済みの${state.year - 2}年の取引から集計します(現在${prior2FromTxs.toLocaleString('ja-JP')}円)。このアプリに${state.year - 2}年の取引をすべては登録していない場合に入力してください`}
+          value={s.baseYearRevenue}
+          onChange={(v) => actions.patchSettings({ baseYearRevenue: v })}
+        />
         <label className="field check">
           <input
             type="checkbox"
@@ -393,7 +536,7 @@ export function Settings() {
       </div>
 
       <div className="card">
-        <h3>AI勘定科目の自動判定</h3>
+        <h3>AI勘定科目の自動判定(すべての年分で共通)</h3>
         <label className="field check">
           <input
             type="checkbox"
@@ -412,7 +555,7 @@ export function Settings() {
       </div>
 
       <div className="card">
-        <h3>データ管理</h3>
+        <h3>データ管理(すべての年分で共通)</h3>
         <div className="data-actions">
           <button className="btn ghost" onClick={loadDemo}>
             サンプルデータを読み込む

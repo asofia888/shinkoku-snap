@@ -1,20 +1,24 @@
 import { useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
-import { assetLabel, Transaction, TxType } from '../types';
+import { assetLabel, Transaction } from '../types';
 import { categoryLabel, guessCategory } from '../data/categories';
 import { shortDate, uid, yen } from '../lib/format';
-import { excludeDuplicates, parseCsv, ParsedRow, readFileText } from '../lib/csv';
+import {
+  AmountMode,
+  defaultAmountMode,
+  excludeDuplicates,
+  parseCsv,
+  ParsedRow,
+  readFileText,
+  rowType,
+  splitRefunds,
+} from '../lib/csv';
 import { aiCategorize } from '../lib/categorize';
 import { Sheet } from '../components/Sheet';
 import { TransactionForm } from '../components/TransactionForm';
 import { YearSelect } from '../components/YearSelect';
 
 type Filter = 'all' | 'income' | 'expense' | 'pending' | 'private';
-type AmountMode = 'sign' | 'expense' | 'income';
-
-function rowType(r: ParsedRow, mode: AmountMode): TxType {
-  return mode === 'income' || (mode === 'sign' && r.amount > 0) ? 'income' : 'expense';
-}
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'すべて' },
@@ -64,30 +68,30 @@ export function Transactions() {
   const onCsvFile = async (file: File) => {
     try {
       const text = await readFileText(file);
-      const rows = parseCsv(text);
-      if (rows.length === 0) {
+      const csv = parseCsv(text);
+      if (csv.rows.length === 0) {
         alert('CSVから取引を読み取れませんでした。「日付・摘要・金額」を含むCSVを指定してください。');
         return;
       }
-      // マイナスの金額がない明細(クレジットカードなど)は、既定で「すべて支出」として扱う
-      setAmountMode(rows.some((r) => r.amount < 0) ? 'sign' : 'expense');
-      setImportRows(rows);
+      setAmountMode(defaultAmountMode(csv));
+      setImportRows(csv.rows);
     } catch {
       alert('ファイルの読み込みに失敗しました。');
     }
   };
 
-  const importPlan = useMemo(
-    () => (importRows ? excludeDuplicates(importRows, state.transactions) : null),
-    [importRows, state.transactions],
-  );
+  const importPlan = useMemo(() => {
+    if (!importRows) return null;
+    const { rows, refunds } = splitRefunds(importRows, amountMode);
+    return { ...excludeDuplicates(rows, state.transactions), refunds };
+  }, [importRows, amountMode, state.transactions]);
 
   const confirmImport = async () => {
     if (!importPlan || importPlan.fresh.length === 0 || importing) return;
     const typed = importPlan.fresh.map((r) => ({ r, type: rowType(r, amountMode) }));
 
     let categories: string[];
-    if (state.settings.aiCategorization) {
+    if (state.aiCategorization) {
       setImporting(true);
       try {
         categories = await aiCategorize(typed.map(({ r, type }) => ({ description: r.description, type })));
@@ -232,7 +236,7 @@ export function Transactions() {
             <p className="help">
               読み取った取引は<strong>未仕分け</strong>として追加され、スワイプで仕分けできます。
             </p>
-            {state.settings.aiCategorization && (
+            {state.aiCategorization && (
               <p className="help">AIで勘定科目を自動判定してから取り込みます。</p>
             )}
             <div className="field">
@@ -264,6 +268,23 @@ export function Transactions() {
                 </label>
               </div>
             </div>
+            {importPlan && importPlan.refunds.length > 0 && (
+              <div className="warn-box">
+                <p>
+                  マイナスの金額の行が{importPlan.refunds.length}件あります。
+                  {amountMode === 'expense' ? '返品・返金' : '売上の取消・返金'}
+                  とみなして取り込みません。元の取引をスワイプで「対象外」にするか、「取引」タブで金額を減らしてください。
+                </p>
+                {importPlan.refunds.slice(0, 5).map((r, i) => (
+                  <div key={i} className="import-row">
+                    <span>{r.date}</span>
+                    <span className="import-desc">{r.description}</span>
+                    <span>{yen(r.amount)}</span>
+                  </div>
+                ))}
+                {importPlan.refunds.length > 5 && <p className="help">…ほか {importPlan.refunds.length - 5} 件</p>}
+              </div>
+            )}
             {importPlan && importPlan.duplicates > 0 && (
               <p className="warn-box">
                 {importPlan.fresh.length === 0

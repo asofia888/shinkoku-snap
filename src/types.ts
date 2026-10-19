@@ -24,6 +24,8 @@ export interface Transaction {
   taxClass?: TaxClass;
   /** インボイス(適格請求書)のない仕入れ(免税事業者からの仕入れなど)。一般課税の経費のみ */
   noInvoice?: boolean;
+  /** 源泉徴収税額(収入のみ)。amount は源泉徴収される前の額面 */
+  withholding?: number;
 }
 
 /**
@@ -51,8 +53,13 @@ export type AssetMethod = 'small' | 'lump' | 'straight' | 'declining';
 
 export interface Asset {
   method: AssetMethod;
-  /** 耐用年数(定額法・定率法で使用) */
+  /** 耐用年数(定額法・定率法で使用。中古資産は簡便法で計算した年数) */
   usefulLife: number;
+  /**
+   * 除却(廃棄)・売却した日。その月までの償却費を計上し、
+   * 除却なら未償却残高を固定資産除却損に、売却なら譲渡所得の計算に回す(このアプリでは計算しない)
+   */
+  disposal?: { date: string; kind: 'scrap' | 'sale' };
 }
 
 export const ASSET_METHOD_LABEL: Record<AssetMethod, string> = {
@@ -128,7 +135,8 @@ export interface YearBalances {
   closing: BalanceItems;
 }
 
-export interface Settings {
+/** 年分ごとの設定(申告区分・所得・控除・消費税など) */
+export interface YearSettings {
   filingType: FilingType;
   /** 社会保険料控除(国民年金・国保などの支払額) */
   socialInsurance: number;
@@ -136,6 +144,8 @@ export interface Settings {
   ideco: number;
   /** 生命保険料控除(計算済みの控除額・最大12万円) */
   lifeInsurance: number;
+  /** 支払った地震保険料(控除額は自動計算。所得税は最大5万円・住民税は半額で最大2.5万円) */
+  earthquakeInsurance: number;
   /** 年間に支払った医療費(控除額は自動計算) */
   medical: number;
   /** 寄附金(ふるさと納税など・控除額は自動計算) */
@@ -158,8 +168,22 @@ export interface Settings {
   dependentsElderlyCohabiting: number;
   /** その他の所得控除(寡婦・障害者控除など) */
   otherDeductions: number;
-  /** 源泉徴収税額の合計(報酬から天引きされた税金) */
+  /** 住宅借入金等特別控除額(計算明細書で計算した額。所得税から引ききれない分は住民税から) */
+  housingLoanCredit: number;
+  /** 前年から繰り越された純損失の金額(青色申告の年に生じたもの・3年以内) */
+  carriedLoss: number;
+  /** 前年から繰り越された上場株式等の譲渡損失の金額(3年以内) */
+  carriedStockLoss: number;
+  /** 個人事業税の税率(%)。業種により5・4・3、法定業種に当たらなければ0 */
+  businessTaxRate: number;
+  /** 配偶者が事業専従者(配偶者控除・配偶者特別控除の対象外になる) */
+  familySpouseWorker: boolean;
+  /** 配偶者以外の事業専従者の人数 */
+  familyWorkers: number;
+  /** 取引に入力していない報酬の源泉徴収税額(取引ごとの源泉徴収税額は自動で集計する) */
   withholding: number;
+  /** 予定納税額(第1期・第2期の合計) */
+  prepaidTax: number;
   /** 給与の収入金額(源泉徴収票の「支払金額」。会社員の副業など) */
   salaryRevenue: number;
   /** 給与の源泉徴収税額(源泉徴収票の「源泉徴収税額」) */
@@ -181,18 +205,45 @@ export interface Settings {
   ctMethod: ConsumptionTaxMethod;
   /** 簡易課税の事業区分(1〜6) */
   ctSimplifiedType: number;
+  /** 2年前(基準期間)の事業の収入金額。0なら登録済みの取引から集計する(アプリに取引がない年のため) */
+  baseYearRevenue: number;
+}
+
+/** ある年分の計算に使う設定(その年分の設定+すべての年分で共通の設定) */
+export interface Settings extends YearSettings {
   /** 年分("2026" など)ごとの期首・期末残高 */
   balances: Record<string, YearBalances>;
   /** AIによる勘定科目の自動判定を使う(オンの場合、取引の摘要のみ外部APIに送信。既定はオフ) */
   aiCategorization: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = {
+/**
+ * 設定のない年分を表示するとき、近い年分から引き継ぐ項目(申告区分・家族・消費税の届出など、毎年変わりにくいもの)。
+ * 金額は年分ごとに異なるため引き継がない。
+ */
+export const CARRY_OVER_KEYS = [
+  'filingType',
+  'spouse',
+  'spouseElderly',
+  'dependents',
+  'dependentsSpecial',
+  'dependentsElderly',
+  'dependentsElderlyCohabiting',
+  'ctTaxable',
+  'ctMethod',
+  'ctSimplifiedType',
+  'businessTaxRate',
+  'familySpouseWorker',
+  'familyWorkers',
+] as const satisfies readonly (keyof YearSettings)[];
+
+export const DEFAULT_YEAR_SETTINGS: YearSettings = {
   // 青色申告は事前の承認申請が必要なため、初期値は白色申告にする
   filingType: 'white',
   socialInsurance: 0,
   ideco: 0,
   lifeInsurance: 0,
+  earthquakeInsurance: 0,
   medical: 0,
   donation: 0,
   spouse: false,
@@ -204,7 +255,14 @@ export const DEFAULT_SETTINGS: Settings = {
   dependentsElderlyCohabiting: 0,
   specificRelativeIncomes: [],
   otherDeductions: 0,
+  housingLoanCredit: 0,
+  carriedLoss: 0,
+  carriedStockLoss: 0,
+  businessTaxRate: 5,
+  familySpouseWorker: false,
+  familyWorkers: 0,
   withholding: 0,
+  prepaidTax: 0,
   salaryRevenue: 0,
   salaryWithholding: 0,
   realEstateRevenue: 0,
@@ -217,9 +275,10 @@ export const DEFAULT_SETTINGS: Settings = {
   ctTaxable: false,
   ctMethod: 'special',
   ctSimplifiedType: 5,
-  balances: {},
-  aiCategorization: false,
+  baseYearRevenue: 0,
 };
+
+export const DEFAULT_SETTINGS: Settings = { ...DEFAULT_YEAR_SETTINGS, balances: {}, aiCategorization: false };
 
 export const FILING_LABEL: Record<FilingType, string> = {
   blue75: '青色申告(複式簿記+e-Tax+優良な電子帳簿)',

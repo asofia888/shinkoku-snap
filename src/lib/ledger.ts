@@ -57,15 +57,30 @@ export function buildJournal(transactions: Transaction[], settings: Settings, ye
     .filter((t) => t.status === 'business' && t.date.startsWith(prefix))
     .sort((a, b) => (a.date === b.date ? a.createdAt - b.createdAt : a.date.localeCompare(b.date)));
   for (const t of txs) {
-    if (t.type === 'income') push(t.date, OWNER_DRAW, categoryLabel(t.category), t.amount, t.description);
+    // 源泉徴収された所得税も個人の税金の前払いなので、額面の全額を事業主貸とする
+    if (t.type === 'income')
+      push(
+        t.date,
+        OWNER_DRAW,
+        categoryLabel(t.category),
+        t.amount,
+        t.withholding ? `${t.description}(源泉徴収税額${t.withholding.toLocaleString('ja-JP')}円を含む)` : t.description,
+      );
     else if (t.asset) push(t.date, assetAccount(t.asset), OWNER_CONTRIB, t.amount, t.description);
     else push(t.date, categoryLabel(t.category), OWNER_CONTRIB, businessAmount(t), t.description);
   }
 
   // 決算整理: 減価償却(家事分は事業主貸)・期末棚卸・残高の調整
   for (const a of calc.assets) {
-    push(end, DEPRECIATION, assetAccount(a.asset), a.businessDepreciation, `${a.description} 減価償却`);
-    push(end, OWNER_DRAW, assetAccount(a.asset), a.depreciation - a.businessDepreciation, `${a.description} 減価償却(家事分)`);
+    const account = assetAccount(a.asset);
+    // 除却・売却した年は、その日付で償却と除却を記帳する
+    const date = a.asset.disposal && a.disposedValue > 0 ? a.asset.disposal.date : end;
+    push(date, DEPRECIATION, account, a.businessDepreciation, `${a.description} 減価償却`);
+    push(date, OWNER_DRAW, account, a.depreciation - a.businessDepreciation, `${a.description} 減価償却(家事分)`);
+    // 除却の事業分は固定資産除却損、家事分と売却(譲渡所得になる)は事業主貸で資産から外す
+    push(date, categoryLabel('disposal_loss'), account, a.disposalLoss, `${a.description} 除却`);
+    const sold = a.asset.disposal?.kind === 'sale';
+    push(date, OWNER_DRAW, account, a.disposedValue - a.disposalLoss, `${a.description} ${sold ? '売却' : '除却(家事分)'}`);
   }
   push(end, INVENTORY, PURCHASES, bal.closing.inventory, '期末商品棚卸高');
   // 資産の増加・負債の減少は事業主借、資産の減少・負債の増加は事業主貸で調整する
