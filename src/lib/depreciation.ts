@@ -55,6 +55,15 @@ const DECLINING_TABLE: Record<number, [number, number, number]> = {
   49: [41, 42, 1475],
   50: [40, 42, 1440]};
 
+/**
+ * 少額減価償却資産の特例(青色申告)の対象となる取得価額の上限(この額未満が対象)。
+ * 令和8年度税制改正で、2026年4月1日以後に取得した資産は40万円未満に引き上げ(適用期限は2029年3月31日)。
+ * 年300万円までの上限は変わらない。
+ */
+export function smallAssetLimit(acquiredDate: string): number {
+  return acquiredDate >= '2026-04-01' ? 400_000 : 300_000;
+}
+
 /** 定率法を選べる耐用年数か */
 export function hasDecliningRate(usefulLife: number): boolean {
   return usefulLife in DECLINING_TABLE;

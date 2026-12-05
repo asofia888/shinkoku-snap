@@ -8,6 +8,7 @@ import { downloadText, transactionsToCsv } from '../lib/csv';
 import { YearSelect } from '../components/YearSelect';
 import { ConsumptionTaxCard } from '../components/report/ConsumptionTaxCard';
 import { BalanceSheetCard } from '../components/report/BalanceSheetCard';
+import { FormGuideCard } from '../components/report/FormGuideCard';
 import { assetLabel, FILING_LABEL } from '../types';
 import { roundGrossFromNet } from '../lib/withholding';
 import { nonExpenseWarning } from '../lib/nonExpense';
@@ -137,7 +138,7 @@ export function Report() {
       )}
       {smallAssetOnWhite && (
         <p className="warn-box">
-          少額減価償却資産の特例(30万円未満を全額経費)は青色申告の人だけが使えます。白色申告の場合は、該当の取引を一括償却資産(20万円未満)か定額法に変更してください。
+          少額減価償却資産の特例(30万円未満、2026年4月以後の取得は40万円未満を全額経費)は青色申告の人だけが使えます。白色申告の場合は、該当の取引を一括償却資産(20万円未満)か定額法に変更してください。
         </p>
       )}
       {year > TAX_RULES_LATEST_YEAR && (
@@ -309,6 +310,8 @@ export function Report() {
           <p className="help">青色申告決算書・収支内訳書の「減価償却費の計算」欄に転記してください。</p>
         </div>
       )}
+
+      <FormGuideCard calc={calc} />
 
       <div className="card table-card">
         <h3>所得控除</h3>

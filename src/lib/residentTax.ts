@@ -1,9 +1,10 @@
 import { Settings } from '../types';
 import { DeductionItem, dependentIncomeLimit, marginalRatePercent, specificRelativeDeduction } from './taxTables';
+import { lifeInsuranceDeductions } from './lifeInsurance';
 
 /**
  * 住民税(所得割・均等割)の概算。所得税との違いを反映する。
- * - 人的控除の額(基礎控除43万円・配偶者控除33万円・扶養控除33万円など)と生命保険料・地震保険料控除の上限
+ * - 人的控除の額(基礎控除43万円・配偶者控除33万円・扶養控除33万円など)と生命保険料控除(住民税の計算式)・地震保険料控除の上限
  * - 寄附金は所得控除ではなく税額控除(基本分10%+ふるさと納税の特例分)
  * - 調整控除、所得税から引ききれなかった住宅ローン控除
  * - 非課税限度額(1級地の基準)
@@ -78,8 +79,8 @@ export function computeResidentTax(settings: Settings, year: number, f: Resident
     (sum, inc) => sum + Math.min(450_000, specificRelativeDeduction(year, inc)),
     0,
   );
-  // 生命保険料控除は計算済みの所得税の控除額しかないため、住民税の上限(1区分2.8万円・合計7万円)に近い7割で概算する
-  const life = Math.min(70_000, Math.round(Math.min(120_000, s.lifeInsurance) * 0.7));
+  // 生命保険料控除は支払保険料から住民税の額(1区分2.8万円・合計7万円まで)で計算する
+  const life = lifeInsuranceDeductions(s).resident;
   const quake = Math.min(25_000, Math.floor(s.earthquakeInsurance / 2));
   const deductions = f.sameDeductions + spouse + dependents + specific + life + quake + residentBasic(f.totalIncome);
 

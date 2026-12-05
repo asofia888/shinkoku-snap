@@ -44,7 +44,7 @@ export const TAX_CLASS_LABEL: Record<TaxClass, string> = {
 };
 
 /**
- * small: 少額減価償却資産の特例(青色申告・30万円未満。購入年に全額)
+ * small: 少額減価償却資産の特例(青色申告・30万円未満。2026年4月以後の取得は40万円未満。購入年に全額)
  * lump: 一括償却資産(20万円未満。3年で均等)
  * straight: 定額法(耐用年数で按分)
  * declining: 定率法(200%定率法。税務署への届出が必要)
@@ -142,8 +142,18 @@ export interface YearSettings {
   socialInsurance: number;
   /** 小規模企業共済等掛金控除(iDeCo等) */
   ideco: number;
-  /** 生命保険料控除(計算済みの控除額・最大12万円) */
+  /**
+   * 以前のバージョンで入力した生命保険料控除の額(計算済みの控除額・最大12万円)。
+   * 支払保険料(lifeNewGeneral など)の入力があればそちらから計算し、これは使わない
+   */
   lifeInsurance: number;
+  /** 支払った生命保険料(年額)。新契約は2012年1月1日以後、旧契約は2011年12月31日以前の契約 */
+  lifeNewGeneral: number;
+  lifeOldGeneral: number;
+  /** 介護医療保険料(新契約のみ) */
+  lifeCare: number;
+  lifeNewPension: number;
+  lifeOldPension: number;
   /** 支払った地震保険料(控除額は自動計算。所得税は最大5万円・住民税は半額で最大2.5万円) */
   earthquakeInsurance: number;
   /** 年間に支払った医療費(控除額は自動計算) */
@@ -243,6 +253,11 @@ export const DEFAULT_YEAR_SETTINGS: YearSettings = {
   socialInsurance: 0,
   ideco: 0,
   lifeInsurance: 0,
+  lifeNewGeneral: 0,
+  lifeOldGeneral: 0,
+  lifeCare: 0,
+  lifeNewPension: 0,
+  lifeOldPension: 0,
   earthquakeInsurance: 0,
   medical: 0,
   donation: 0,

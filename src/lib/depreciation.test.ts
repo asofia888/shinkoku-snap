@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Asset } from '../types';
-import { depreciationFor, usedAssetLife } from './depreciation';
+import { depreciationFor, smallAssetLimit, usedAssetLife } from './depreciation';
 
 /** 取得した年から n 年分の償却費 */
 function schedule(cost: number, date: string, asset: Asset, years: number): number[] {
@@ -46,6 +46,15 @@ describe('depreciationFor', () => {
       disposedValue: 0,
     });
     expect(depreciationFor(250_000, '2026-09-01', { method: 'small', usefulLife: 4 }, 2027).amount).toBe(0);
+  });
+
+  it('少額減価償却資産の上限: 2026年3月までの取得は30万円未満、4月以後は40万円未満(令和8年度改正)', () => {
+    expect(smallAssetLimit('2025-12-31')).toBe(300_000);
+    expect(smallAssetLimit('2026-03-31')).toBe(300_000);
+    expect(smallAssetLimit('2026-04-01')).toBe(400_000);
+    expect(smallAssetLimit('2027-06-15')).toBe(400_000);
+    // 35万円のパソコン(2026年5月取得)も取得した年に全額
+    expect(depreciationFor(350_000, '2026-05-20', { method: 'small', usefulLife: 4 }, 2026).amount).toBe(350_000);
   });
 
   it('除却した年はその月までの月割りで償却し、残りを除却する', () => {

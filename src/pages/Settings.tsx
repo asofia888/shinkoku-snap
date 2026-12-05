@@ -14,6 +14,7 @@ import {
   specificRelativeDeduction,
 } from '../lib/tax';
 import { SIMPLIFIED_TYPES } from '../lib/consumptionTax';
+import { lifeInsuranceDeductions } from '../lib/lifeInsurance';
 import { NumField } from '../components/NumField';
 import { BalanceFields } from '../components/BalanceFields';
 import { YearSelect } from '../components/YearSelect';
@@ -41,6 +42,7 @@ export function Settings() {
   // 所得の上限に相当する給与収入(給与だけの場合)
   const salaryLimitMan = state.year >= 2026 ? 136 : state.year === 2025 ? 123 : 103;
   const calc = useMemo(() => computeTax(state.transactions, s, state.year), [state.transactions, s, state.year]);
+  const life = lifeInsuranceDeductions(s);
   const spouseItem = calc.deductionItems.find((d) => d.label === '配偶者控除' || d.label === '配偶者特別控除');
   // 前年分の計算で生じた、本年に繰り越せる損失
   const prevCalc = useMemo(
@@ -214,12 +216,55 @@ export function Settings() {
           value={s.ideco}
           onChange={(v) => actions.patchSettings({ ideco: v })}
         />
+        <p className="sub-head">生命保険料控除(支払った保険料の年額)</p>
+        <p className="help">
+          保険会社から届く「生命保険料控除証明書」の区分ごとに、1年間に支払った保険料(証明書の「申告額」など)を入力すると、控除額を自動計算します。新契約は2012年1月1日以後、旧契約は2011年12月31日以前に結んだ契約です。会社員の方は、源泉徴収票の「生命保険料の金額の内訳」の保険料も同じ区分に合算してください。
+        </p>
         <NumField
-          label="生命保険料控除(円)"
-          help="計算済みの控除額を入力(最大12万円)。会社員は源泉徴収票の「生命保険料の控除額」も合算"
-          value={s.lifeInsurance}
-          onChange={(v) => actions.patchSettings({ lifeInsurance: v })}
+          label="一般の生命保険料・新契約(円)"
+          value={s.lifeNewGeneral}
+          onChange={(v) => actions.patchSettings({ lifeNewGeneral: v })}
         />
+        <NumField
+          label="一般の生命保険料・旧契約(円)"
+          help="旧契約の医療保険・がん保険もここに入力します"
+          value={s.lifeOldGeneral}
+          onChange={(v) => actions.patchSettings({ lifeOldGeneral: v })}
+        />
+        <NumField
+          label="介護医療保険料(円)"
+          help="2012年以後に契約した医療保険・がん保険・介護保険など"
+          value={s.lifeCare}
+          onChange={(v) => actions.patchSettings({ lifeCare: v })}
+        />
+        <NumField
+          label="個人年金保険料・新契約(円)"
+          help="「個人年金保険料税制適格特約」が付いた契約だけ。付いていない個人年金保険は一般の生命保険料に入力します"
+          value={s.lifeNewPension}
+          onChange={(v) => actions.patchSettings({ lifeNewPension: v })}
+        />
+        <NumField
+          label="個人年金保険料・旧契約(円)"
+          value={s.lifeOldPension}
+          onChange={(v) => actions.patchSettings({ lifeOldPension: v })}
+        />
+        {life.source === 'premiums' && (
+          <p className="help">
+            → 生命保険料控除 所得税{life.income.toLocaleString('ja-JP')}円・住民税{life.resident.toLocaleString('ja-JP')}
+            円が適用されます
+            {s.lifeInsurance > 0 && `(以前に入力した控除額${s.lifeInsurance.toLocaleString('ja-JP')}円は使っていません)`}
+          </p>
+        )}
+        {life.source === 'legacy' && (
+          <p className="warn-box">
+            以前に入力した控除額{s.lifeInsurance.toLocaleString('ja-JP')}
+            円で計算しています(住民税は概算)。上の欄に支払った保険料を入力すると、所得税・住民税とも正確に自動計算します。
+            <br />
+            <button type="button" className="mini-btn" onClick={() => actions.patchSettings({ lifeInsurance: 0 })}>
+              以前の入力を消す
+            </button>
+          </p>
+        )}
         <NumField
           label="支払った地震保険料(円)"
           help="自宅などの地震保険料の年間支払額。控除額は自動計算されます(所得税は最大5万円、住民税は半額で最大2.5万円)。旧長期損害保険料は「その他の所得控除」に"

@@ -7,7 +7,7 @@ import { ASSET_THRESHOLD } from '../lib/tax';
 import { defaultTaxClass } from '../lib/consumptionTax';
 import { grossFromNet, roundGrossFromNet, Withheld, withholdingTaxOf } from '../lib/withholding';
 import { nonExpenseWarning } from '../lib/nonExpense';
-import { usedAssetLife } from '../lib/depreciation';
+import { smallAssetLimit, usedAssetLife } from '../lib/depreciation';
 import { useStore } from '../store';
 
 /** 主な資産の耐用年数(減価償却資産の耐用年数等に関する省令 別表第一・第三) */
@@ -55,6 +55,9 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
   const showTaxClass = ctTaxable && (type === 'income' || ctMethod === 'general');
   const amt = Math.round(Number(amount));
   const showAsset = type === 'expense' && status === 'business' && (amt >= ASSET_THRESHOLD || asset !== undefined);
+  // 少額減価償却資産の特例の上限は取得日(=取引の日付)で決まる
+  const smallLimit = smallAssetLimit(date);
+  const smallLimitMan = smallLimit / 10_000;
   const wh = Math.round(Number(withholding));
   // 源泉徴収後の入金額(手取り)のまま入力しているように見える場合の額面
   const netHint = type === 'income' && !withheld && amt > 0 ? roundGrossFromNet(amt) : null;
@@ -109,8 +112,10 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
     if (!description.trim()) return setError('摘要(内容)を入力してください');
     if (!Number.isFinite(amt) || amt <= 0) return setError('金額は1円以上で入力してください');
     const assetToSave = type === 'expense' && status === 'business' ? asset : undefined;
-    if (assetToSave?.method === 'small' && amt >= 300_000)
-      return setError('少額減価償却資産の特例は30万円未満の資産だけが対象です');
+    if (assetToSave?.method === 'small' && amt >= smallLimit)
+      return setError(
+        `少額減価償却資産の特例は${smallLimitMan}万円未満の資産だけが対象です(2026年3月までの取得は30万円未満、4月からは40万円未満)`,
+      );
     if (assetToSave?.method === 'lump' && amt >= 200_000) return setError('一括償却資産は20万円未満の資産だけが対象です');
     const usesLife = assetToSave?.method === 'straight' || assetToSave?.method === 'declining';
     if (usesLife && !(assetToSave.usefulLife >= 2 && assetToSave.usefulLife <= 50))
@@ -296,7 +301,7 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
             onChange={(e) => chooseAssetMethod(e.target.value as AssetMethod | 'none')}
           >
             <option value="none">資産ではない(全額を今年の経費にする)</option>
-            <option value="small">少額減価償却資産: 全額を今年の経費に(青色申告・30万円未満)</option>
+            <option value="small">少額減価償却資産: 全額を今年の経費に(青色申告・{smallLimitMan}万円未満)</option>
             <option value="lump">一括償却資産: 3年で均等に経費に(20万円未満)</option>
             <option value="straight">減価償却(定額法): 耐用年数に応じて毎年同じ額を経費に</option>
             <option value="declining">減価償却(定率法): 最初の年ほど多く経費に(届出が必要)</option>

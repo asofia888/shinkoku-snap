@@ -2,6 +2,7 @@ import { Asset, EMPTY_BALANCE, FilingType, Settings, Transaction, YearBalances }
 import { depreciationFor } from './depreciation';
 import { DeductionItem, incomeTaxOf, specificRelativeDeduction, spouseDeduction } from './taxTables';
 import { computeResidentTax, ResidentTaxResult } from './residentTax';
+import { lifeInsuranceDeductions } from './lifeInsurance';
 
 export type { DeductionItem } from './taxTables';
 export { dependentIncomeLimit, incomeTaxOf, specificRelativeDeduction, spouseDeduction } from './taxTables';
@@ -352,7 +353,8 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
 
   add('社会保険料控除', settings.socialInsurance);
   add('小規模企業共済等掛金控除', settings.ideco);
-  add('生命保険料控除', Math.min(120_000, settings.lifeInsurance));
+  const life = lifeInsuranceDeductions(settings);
+  add('生命保険料控除', life.income);
   add('地震保険料控除', Math.min(50_000, settings.earthquakeInsurance));
   const medicalDeduction =
     settings.medical > 0
