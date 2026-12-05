@@ -62,7 +62,11 @@ npm install
 npm run dev      # 開発サーバー(http://localhost:5173)
 npm run build    # 本番ビルド(dist/)
 npm test         # 税額計算・減価償却・消費税・CSV取込などのテスト(Vitest)
+npm run typecheck  # 型チェック(アプリ・APIの関数・ビルド設定)
+npm run lint     # ESLint
 ```
+
+GitHubにプッシュすると、GitHub Actions(`.github/workflows/ci.yml`)が型チェック・lint・テスト・ビルドを自動で実行します。結果はGitHubのリポジトリの「Actions」タブで確認できます。
 
 スマホ幅に最適化されたUIです。PCでもそのまま動きます。
 
@@ -77,7 +81,7 @@ npm test         # 税額計算・減価償却・消費税・CSV取込などの�
 
 - React 18 + TypeScript + Vite
 - 依存ライブラリ最小(UI・グラフ・スワイプはすべて自前実装)
-- テスト: Vitest(税額の計算は国税庁の計算例などを正解値にしたテストで確認。`src/**/*.test.ts`)
+- テスト: Vitest(税額の計算は国税庁の計算例などを正解値にしたテストで確認。`src/**/*.test.ts`)。lint: ESLint(typescript-eslint・React Hooksのルール)。CI: GitHub Actions
 - オフライン: ビルド時にファイル一覧を埋め込んだ Service Worker を出力(`vite.config.ts`・`sw/sw-template.js`)
 - データ永続化: localStorage(データができたらブラウザに永続ストレージを要求。保存に失敗したら画面で警告し、破損データは上書きせず別名で退避)
 - AI自動判定(任意): Vercelサーバーレス関数(`api/categorize.ts`) + Google Gen AI SDK(Gemini)

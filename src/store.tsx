@@ -317,13 +317,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [saveFailed, setSaveFailed] = useState(false);
 
   useEffect(() => {
+    let ok = true;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      setSaveFailed(false);
     } catch {
       // 容量超過など。アプリは動作継続し、画面で知らせる
-      setSaveFailed(true);
+      ok = false;
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 外部(localStorage)への書き込みの成否を画面に反映する
+    setSaveFailed(!ok);
   }, [state]);
 
   // 取引・設定の変更日時を記録する(起動直後の読み込みは変更に数えない)

@@ -1,0 +1,35 @@
+# プッシュとプルリクエストのたびに、型チェック・lint・テスト・ビルドを実行する
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 型チェック・lint・テスト・ビルド
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 型チェック(アプリ・APIの関数・ビルド設定)
+        run: npm run typecheck
+      - name: lint(ESLint)
+        run: npm run lint
+      - name: テスト(Vitest)
+        run: npm test
+      - name: ビルド
+        run: npm run build

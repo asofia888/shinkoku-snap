@@ -22,13 +22,16 @@ export function SwipeDeck({ deck, onDecide, canUndo, onUndo }: SwipeDeckProps) {
   const [leaving, setLeaving] = useState<{ tx: Transaction; dir: 1 | -1 } | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const [category, setCategory] = useState('misc');
-
-  const topId = top?.id;
-  useEffect(() => {
-    if (top) setCategory(top.category || guessCategory(top.description, top.type));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topId]);
+  // カードの上で選び直した科目。いちばん上のカードが変わると、そのカードの科目(自動判定)に戻る
+  const [picked, setPicked] = useState<{ id: string; category: string } | null>(null);
+  const category = top
+    ? picked?.id === top.id
+      ? picked.category
+      : top.category || guessCategory(top.description, top.type)
+    : 'misc';
+  const setCategory = (c: string) => {
+    if (top) setPicked({ id: top.id, category: c });
+  };
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 

@@ -138,6 +138,7 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
       status,
       businessRatio: type === 'expense' ? Math.min(100, Math.max(1, Math.round(ratio))) : 100,
       memo: memo.trim() || undefined,
+      // eslint-disable-next-line react-hooks/purity -- 保存ボタンのイベントハンドラの中で、レンダー中には呼ばれない
       createdAt: initial?.createdAt ?? Date.now(),
       asset: assetToSave && { method: assetToSave.method, usefulLife: assetToSave.usefulLife, ...(disposal ? { disposal } : {}) },
       taxClass,
