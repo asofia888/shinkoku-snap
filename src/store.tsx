@@ -13,6 +13,7 @@ import {
   YearBalances,
   YearSettings,
 } from './types';
+import { defaultTaxYear } from './lib/deadlines';
 
 const STORAGE_KEY = 'shinkoku-snap-v1';
 const BACKUP_META_KEY = 'shinkoku-snap-backup-v1';
@@ -218,7 +219,8 @@ export function sanitizeState(raw: unknown): State {
     yearSettings: {},
     balances: {},
     aiCategorization: false,
-    year: new Date().getFullYear(),
+    // 1〜3月に初めて使うときは、申告する前年分を表示する
+    year: defaultTaxYear(),
   };
   if (typeof raw !== 'object' || raw === null) return fallback;
   const r = raw as Record<string, unknown>;

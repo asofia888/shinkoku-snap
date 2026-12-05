@@ -15,6 +15,7 @@ import {
 } from '../lib/tax';
 import { SIMPLIFIED_TYPES } from '../lib/consumptionTax';
 import { lifeInsuranceDeductions } from '../lib/lifeInsurance';
+import { defaultTaxYear } from '../lib/deadlines';
 import { NumField } from '../components/NumField';
 import { BalanceFields } from '../components/BalanceFields';
 import { YearSelect } from '../components/YearSelect';
@@ -92,7 +93,7 @@ export function Settings() {
       yearSettings: {},
       balances: {},
       aiCategorization: false,
-      year: new Date().getFullYear(),
+      year: defaultTaxYear(),
     });
   };
 

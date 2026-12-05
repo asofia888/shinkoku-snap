@@ -6,6 +6,8 @@ import { backupReminder, downloadBackup } from '../lib/backup';
 import { yen } from '../lib/format';
 import { BarChart } from '../components/BarChart';
 import { YearSelect } from '../components/YearSelect';
+import { DeadlineCard } from '../components/DeadlineCard';
+import { filingSeasonYear } from '../lib/deadlines';
 
 interface HomeProps {
   onNavigate: (tab: 'swipe' | 'tx' | 'report' | 'settings') => void;
@@ -25,9 +27,12 @@ export function Home({ onNavigate }: HomeProps) {
   const empty = state.transactions.length === 0;
   const remind = backupReminder(backup, !empty);
 
-  // 確定申告期限(翌年3月15日)までの日数
-  const deadline = new Date(state.year + 1, 2, 15);
-  const daysLeft = Math.ceil((deadline.getTime() - Date.now()) / 86_400_000);
+  // 確定申告の時期(1〜3月)に、前年分の取引があるのに別の年分を表示していれば切り替えを案内する
+  const season = filingSeasonYear();
+  const otherSeasonYear =
+    season !== null && state.year !== season && state.transactions.some((t) => t.date.startsWith(`${season}-`))
+      ? season
+      : null;
 
   const refund = calc.finalTax < 0;
 
@@ -55,6 +60,17 @@ export function Home({ onNavigate }: HomeProps) {
               サンプルを試す
             </button>
           </div>
+        </div>
+      )}
+
+      {otherSeasonYear !== null && (
+        <div className="card season-switch">
+          <p>
+            いまは<strong>{otherSeasonYear}年分</strong>の確定申告の時期です(表示中は{state.year}年分)。
+          </p>
+          <button className="btn primary small" onClick={() => actions.setYear(otherSeasonYear)}>
+            {otherSeasonYear}年分を表示する
+          </button>
         </div>
       )}
 
@@ -135,16 +151,7 @@ export function Home({ onNavigate }: HomeProps) {
         <BarChart income={calc.monthlyIncome} expense={calc.monthlyExpense} />
       </div>
 
-      {daysLeft >= 0 && daysLeft <= 400 && (
-        <div className="card deadline">
-          <span>
-            {state.year}年分の申告期限 <strong>{state.year + 1}年3月15日</strong>
-          </span>
-          <span className="deadline-days">
-            あと<strong>{daysLeft}</strong>日
-          </span>
-        </div>
-      )}
+      <DeadlineCard blueLimit={calc.blueLimit} refund={refund} />
     </div>
   );
 }
