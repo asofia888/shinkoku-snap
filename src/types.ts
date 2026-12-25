@@ -180,6 +180,8 @@ export interface YearSettings {
   dependentsElderly: number;
   /** 同居老親等の人数(70歳以上の父母・祖父母で同居) */
   dependentsElderlyCohabiting: number;
+  /** 16歳未満の扶養親族の人数(扶養控除はないが、住民税の非課税限度額と令和6年分の定額減税の人数に入る) */
+  dependentsUnder16: number;
   /** その他の所得控除(寡婦・障害者控除など) */
   otherDeductions: number;
   /** 住宅借入金等特別控除額(計算明細書で計算した額。所得税から引ききれない分は住民税から) */
@@ -245,6 +247,7 @@ export const CARRY_OVER_KEYS = [
   'dependentsSpecial',
   'dependentsElderly',
   'dependentsElderlyCohabiting',
+  'dependentsUnder16',
   'ctTaxable',
   'ctMethod',
   'ctSimplifiedType',
@@ -274,6 +277,7 @@ export const DEFAULT_YEAR_SETTINGS: YearSettings = {
   dependentsSpecial: 0,
   dependentsElderly: 0,
   dependentsElderlyCohabiting: 0,
+  dependentsUnder16: 0,
   specificRelativeIncomes: [],
   otherDeductions: 0,
   housingLoanCredit: 0,

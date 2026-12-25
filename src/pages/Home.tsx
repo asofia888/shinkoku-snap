@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useStore } from '../store';
-import { computeTax } from '../lib/tax';
+import { computeTax, surtaxNames } from '../lib/tax';
 import { computeConsumptionTax } from '../lib/consumptionTax';
 import { backupReminder, downloadBackup } from '../lib/backup';
 import { yen } from '../lib/format';
@@ -123,7 +123,7 @@ export function Home({ onNavigate }: HomeProps) {
       </div>
 
       <div className={`card tax-card ${refund ? 'refund' : ''}`}>
-        <span className="tax-card-label">{refund ? '還付される見込み額' : '予想納税額(所得税+復興特別所得税)'}</span>
+        <span className="tax-card-label">{refund ? '還付される見込み額' : `予想納税額(${['所得税', ...surtaxNames(state.year).names].join('+')})`}</span>
         <strong className="tax-card-amount">{yen(Math.abs(calc.finalTax))}</strong>
         <div className="tax-card-rows">
           <span>

@@ -1,6 +1,6 @@
 import { Asset, EMPTY_BALANCE, FilingType, Settings, Transaction, YearBalances } from '../types';
 import { depreciationFor } from './depreciation';
-import { DeductionItem, incomeTaxOf, specificRelativeDeduction, spouseDeduction } from './taxTables';
+import { DeductionItem, dependentIncomeLimit, incomeTaxOf, specificRelativeDeduction, spouseDeduction } from './taxTables';
 import { computeResidentTax, ResidentTaxResult } from './residentTax';
 import { lifeInsuranceDeductions } from './lifeInsurance';
 
@@ -85,11 +85,13 @@ export interface TaxResult {
   computedTax: number;
   /** 住宅借入金等特別控除(所得税から差し引いた額) */
   housingLoanCredit: number;
-  /** 所得税(基準所得税額。算出税額−税額控除) */
+  /** 令和6年分の定額減税(対象の年分で、合計所得金額が1,805万円以下の場合)。limit のうち所得税から引けた額が applied */
+  fixedCredit: { people: number; limit: number; applied: number } | null;
+  /** 所得税(基準所得税額。算出税額−税額控除−定額減税) */
   incomeTax: number;
-  /** 復興特別所得税(2.1%) */
+  /** 復興特別所得税(2.1%)。令和9年分からは防衛特別所得税(1%)と復興特別所得税(1.1%)の合計 */
   reconstructionTax: number;
-  /** 所得税+復興特別所得税 */
+  /** 所得税+復興特別所得税(令和9年分からは防衛特別所得税も含む) */
   totalTax: number;
   /** 源泉徴収税額(報酬分+給与分+上場株式等の分) */
   withholding: number;
@@ -228,6 +230,35 @@ export function salaryIncomeAmount(year: number, revenue: number): number {
   if (revenue < 1_625_000) return Math.max(0, revenue - 550_000);
   if (revenue < 1_800_000) return (a * 6) / 10 + 100_000;
   return table;
+}
+
+/**
+ * 所得税に上乗せされる税の名前。令和9年分から、防衛特別所得税(1%)が加わり、復興特別所得税は2.1%から1.1%に下がる。
+ * 合計の税率は2.1%のまま変わらない
+ */
+export function surtaxNames(year: number): { withRates: string; names: string[] } {
+  return year >= 2027
+    ? { withRates: '防衛特別所得税(1%)・復興特別所得税(1.1%)', names: ['防衛特別所得税', '復興特別所得税'] }
+    : { withRates: '復興特別所得税(2.1%)', names: ['復興特別所得税'] };
+}
+
+/**
+ * 令和6年分の定額減税(令和6年分特別税額控除)。
+ * 本人・同一生計配偶者・扶養親族(16歳未満を含む)1人につき3万円。合計所得金額1,805万円以下の人が対象。
+ * 事業専従者は人数に入らない。本人の所得が1,000万円を超えて配偶者控除を受けられない場合も、同一生計配偶者なら入る
+ */
+function fixedCreditOf(settings: Settings, year: number, totalIncome: number): { people: number; limit: number } | null {
+  if (year !== 2024 || totalIncome > 18_050_000) return null;
+  const spouse = settings.spouse && !settings.familySpouseWorker && settings.spouseIncome <= dependentIncomeLimit(year) ? 1 : 0;
+  const people =
+    1 +
+    spouse +
+    settings.dependents +
+    settings.dependentsSpecial +
+    settings.dependentsElderly +
+    settings.dependentsElderlyCohabiting +
+    settings.dependentsUnder16;
+  return { people, limit: people * 30_000 };
 }
 
 export function computeTax(transactions: Transaction[], settings: Settings, year: number): TaxResult {
@@ -394,7 +425,11 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
   const computedTax = incomeTaxOf(taxableIncome) + stockTax;
   // 税額控除(住宅借入金等特別控除)。引ききれない分は住民税から差し引く
   const housingLoanCredit = Math.min(settings.housingLoanCredit, computedTax);
-  const incomeTax = computedTax - housingLoanCredit;
+  // 定額減税は、ほかの税額控除の後に差し引く。引ききれない分は還付されない(市区町村の給付金の対象)
+  const fixed = fixedCreditOf(settings, year, totalIncome);
+  const fixedCredit = fixed && { ...fixed, applied: Math.min(fixed.limit, computedTax - housingLoanCredit) };
+  const incomeTax = computedTax - housingLoanCredit - (fixedCredit?.applied ?? 0);
+  // 令和9年分からは防衛特別所得税1%+復興特別所得税1.1%(合計は同じ2.1%)
   const reconstructionTax = Math.floor(incomeTax * 0.021);
   const totalTax = incomeTax + reconstructionTax;
   const withholdingFromTxs = inYear.reduce((s, t) => s + (t.type === 'income' ? (t.withholding ?? 0) : 0), 0);
@@ -456,6 +491,7 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
     stockTax,
     computedTax,
     housingLoanCredit,
+    fixedCredit,
     incomeTax,
     reconstructionTax,
     totalTax,

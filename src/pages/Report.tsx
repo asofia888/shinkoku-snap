@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useStore } from '../store';
-import { ASSET_THRESHOLD, computeTax, TAX_RULES_LATEST_YEAR } from '../lib/tax';
+import { ASSET_THRESHOLD, computeTax, surtaxNames, TAX_RULES_LATEST_YEAR } from '../lib/tax';
 import { computeConsumptionTax } from '../lib/consumptionTax';
 import { fullDate, yen } from '../lib/format';
 import { categoryLabel } from '../data/categories';
@@ -37,6 +37,7 @@ export function Report() {
   const ft = settings.filingType;
   const doubleEntry = ft === 'blue75' || ft === 'blue65' || ft === 'blue55';
   const refund = calc.finalTax < 0;
+  const hasTaxCredit = calc.housingLoanCredit > 0 || calc.fixedCredit !== null;
   const hasSalary = calc.salaryRevenue > 0;
   const hasRealEstate = settings.realEstateRevenue > 0 || settings.realEstateExpenses > 0;
   const hasMisc = settings.miscRevenue > 0;
@@ -391,28 +392,41 @@ export function Report() {
                 </tr>
               </>
             )}
+            {hasTaxCredit && (
+              <tr>
+                <td>算出税額</td>
+                <td>{yen(calc.computedTax)}</td>
+              </tr>
+            )}
             {calc.housingLoanCredit > 0 && (
-              <>
-                <tr>
-                  <td>算出税額</td>
-                  <td>{yen(calc.computedTax)}</td>
-                </tr>
-                <tr>
-                  <td>住宅借入金等特別控除</td>
-                  <td>−{yen(calc.housingLoanCredit).slice(1)}</td>
-                </tr>
-              </>
+              <tr>
+                <td>住宅借入金等特別控除</td>
+                <td>−{yen(calc.housingLoanCredit).slice(1)}</td>
+              </tr>
+            )}
+            {calc.fixedCredit && (
+              <tr>
+                <td>
+                  令和6年分特別税額控除(定額減税)
+                  <small className="asset-detail">
+                    3万円×{calc.fixedCredit.people}人={yen(calc.fixedCredit.limit)}
+                    {calc.fixedCredit.applied < calc.fixedCredit.limit &&
+                      `。引ききれない${yen(calc.fixedCredit.limit - calc.fixedCredit.applied)}は還付されません(市区町村の給付金の対象になることがあります)`}
+                  </small>
+                </td>
+                <td>−{yen(calc.fixedCredit.applied).slice(1)}</td>
+              </tr>
             )}
             <tr>
-              <td>{calc.housingLoanCredit > 0 ? '差引所得税額(基準所得税額)' : '所得税'}</td>
+              <td>{hasTaxCredit ? '差引所得税額(基準所得税額)' : '所得税'}</td>
               <td>{yen(calc.incomeTax)}</td>
             </tr>
             <tr>
-              <td>復興特別所得税(2.1%)</td>
+              <td>{surtaxNames(year).withRates}</td>
               <td>{yen(calc.reconstructionTax)}</td>
             </tr>
             <tr className="strong">
-              <td>所得税及び復興特別所得税の額</td>
+              <td>{['所得税', ...surtaxNames(year).names].join('・')}の合計額</td>
               <td>{yen(calc.totalTax)}</td>
             </tr>
             {calc.withholding > 0 && (
@@ -466,6 +480,7 @@ export function Report() {
                   {calc.resident.adjustment > 0 && ` − 調整控除${yen(calc.resident.adjustment)}`}
                   {calc.resident.housingLoanCredit > 0 && ` − 住宅ローン控除${yen(calc.resident.housingLoanCredit)}`}
                   {calc.resident.donationCredit > 0 && ` − 寄附金税額控除${yen(calc.resident.donationCredit)}`}
+                  {calc.resident.fixedCredit > 0 && ` − 定額減税${yen(calc.resident.fixedCredit)}`}
                   {` + 均等割${yen(calc.resident.perCapita)}`}
                   {calc.resident.stockWithheld > 0 && ` − 株式等の源泉徴収${yen(calc.resident.stockWithheld)}`}
                 </small>
