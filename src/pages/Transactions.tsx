@@ -15,7 +15,7 @@ import {
   splitRefunds,
 } from '../lib/csv';
 import { transferWarning } from '../lib/transfer';
-import { aiCategorize } from '../lib/categorize';
+import { AI_FAILED_HINT, aiCategorize } from '../lib/categorize';
 import { Sheet } from '../components/Sheet';
 import { TransactionForm } from '../components/TransactionForm';
 import { YearSelect } from '../components/YearSelect';
@@ -105,10 +105,13 @@ export function Transactions() {
     const typed = importPlan.fresh.map((r) => ({ r, type: rowType(r, amountMode) }));
 
     let categories: string[];
+    let failed = 0;
     if (state.aiCategorization) {
       setImporting(true);
       try {
-        categories = await aiCategorize(typed.map(({ r, type }) => ({ description: r.description, type })));
+        const result = await aiCategorize(typed.map(({ r, type }) => ({ description: r.description, type })));
+        categories = result.categories;
+        failed = result.failed;
       } finally {
         setImporting(false);
       }
@@ -132,6 +135,10 @@ export function Transactions() {
     }));
     actions.addTxs(txs);
     closeImport();
+    if (failed > 0)
+      alert(
+        `${txs.length}件を取り込みました。うち${failed}件はAIで判定できなかったため、キーワードで勘定科目を判定しました。${AI_FAILED_HINT}`,
+      );
   };
 
   return (

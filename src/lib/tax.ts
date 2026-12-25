@@ -209,9 +209,10 @@ export function basicDeduction(year: number, totalIncome: number): number {
 export function salaryIncomeAmount(year: number, revenue: number): number {
   if (revenue <= 0) return 0;
   if (revenue >= 8_500_000) return revenue - 1_950_000;
-  if (revenue >= 6_600_000) return Math.floor(revenue * 0.9) - 1_100_000;
+  // 0.7 などの小数を掛けると誤差で1円少なくなることがあるため、整数で計算する
+  if (revenue >= 6_600_000) return Math.floor((revenue * 9) / 10) - 1_100_000;
   const a = Math.floor(revenue / 4000) * 4000;
-  const table = a <= 3_600_000 ? Math.floor(a * 0.7) - 80_000 : Math.floor(a * 0.8) - 440_000;
+  const table = a <= 3_600_000 ? (a * 7) / 10 - 80_000 : (a * 8) / 10 - 440_000;
   if (year >= 2026) {
     // 令和8・9年分: 最低保障74万円(収入220万円まで)
     if (revenue < 2_191_000) return Math.max(0, revenue - 740_000);
@@ -225,7 +226,7 @@ export function salaryIncomeAmount(year: number, revenue: number): number {
     return table;
   }
   if (revenue < 1_625_000) return Math.max(0, revenue - 550_000);
-  if (revenue < 1_800_000) return Math.floor(a * 0.6) + 100_000;
+  if (revenue < 1_800_000) return (a * 6) / 10 + 100_000;
   return table;
 }
 
