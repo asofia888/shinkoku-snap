@@ -62,4 +62,28 @@ describe('住民税の概算', () => {
     expect(r.incomeLevy).toBe(0);
     expect(r.perCapita).toBe(5_000);
   });
+
+  it('株式等で源泉徴収された住民税を差し引き、引ききれない分は還付になる', () => {
+    const stock = { socialInsurance: 500_000, stockGains: 1_000_000 };
+    const before = computeTax([sales(4_000_000)], settings(stock), 2026);
+    const after = computeTax([sales(4_000_000)], settings({ ...stock, stockResidentWithheld: 50_000 }), 2026);
+    // 所得割 307,000+50,000−調整控除2,500、均等割5,000
+    expect(before.residentTax).toBe(359_500);
+    expect(after.residentTax).toBe(309_500);
+    // 所得税には影響しない
+    expect(after.finalTax).toBe(before.finalTax);
+
+    // 株式の利益100万円だけ: (100万−43万)×5%=28,500円+均等割5,000円−源泉徴収50,000円
+    const only = computeTax([], settings({ stockGains: 1_000_000, stockResidentWithheld: 50_000 }), 2026);
+    expect(only.resident.incomeLevy).toBe(28_500);
+    expect(only.residentTax).toBe(-16_500);
+  });
+
+  it('調整控除の計算に、申告分離課税の株式等の所得を含めない', () => {
+    // 課税総所得金額 3万円: 人的控除の差5万円との少ない方×5%
+    const withStock = computeTax([sales(460_000)], settings({ stockGains: 3_000_000 }), 2026).resident;
+    expect(withStock.taxable).toBe(30_000);
+    expect(withStock.adjustment).toBe(1_500);
+    expect(computeTax([], settings({ stockGains: 3_000_000 }), 2026).resident.adjustment).toBe(0);
+  });
 });

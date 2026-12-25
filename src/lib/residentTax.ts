@@ -45,7 +45,9 @@ export interface ResidentTaxResult {
   donationCredit: number;
   /** 均等割(森林環境税を含む) */
   perCapita: number;
-  /** 合計(所得割は100円未満切捨て) */
+  /** 上場株式等で源泉徴収された住民税(配当割額・株式等譲渡所得割額) */
+  stockWithheld: number;
+  /** 合計(所得割は100円未満切捨て)。源泉徴収された住民税を引ききれなければマイナス(還付) */
   total: number;
 }
 
@@ -106,7 +108,8 @@ export function computeResidentTax(settings: Settings, year: number, f: Resident
       s.dependentsSpecial * 180_000 +
       s.dependentsElderly * 100_000 +
       s.dependentsElderlyCohabiting * 130_000;
-    const t = taxable + stockTaxable;
+    // 合計課税所得金額。申告分離課税の株式等の所得は含めない
+    const t = taxable;
     adjustment =
       t <= 2_000_000 ? Math.floor(Math.min(diff, t) / 20) : Math.max(2_500, Math.floor((diff - (t - 2_000_000)) / 20));
     adjustment = Math.min(adjustment, incomeLevy);
@@ -135,7 +138,9 @@ export function computeResidentTax(settings: Settings, year: number, f: Resident
     donationCredit = Math.min(basic + special, afterAdjustment - housingLoanCredit);
   }
 
-  const levy = Math.floor((afterAdjustment - housingLoanCredit - donationCredit) / 100) * 100;
+  // 源泉徴収された住民税は所得割から差し引く。引ききれない分は均等割に充て、残りは還付される(1円単位)
+  const afterCredits = afterAdjustment - housingLoanCredit - donationCredit - s.stockResidentWithheld;
+  const levy = afterCredits >= 0 ? Math.floor(afterCredits / 100) * 100 : afterCredits;
   return {
     taxable,
     stockTaxable,
@@ -144,6 +149,7 @@ export function computeResidentTax(settings: Settings, year: number, f: Resident
     housingLoanCredit,
     donationCredit,
     perCapita,
+    stockWithheld: s.stockResidentWithheld,
     total: levy + perCapita,
   };
 }

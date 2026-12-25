@@ -33,6 +33,27 @@ describe('computeConsumptionTax', () => {
     expect(r.total).toBe(300_000);
   });
 
+  it('2年前の売上が1,000万円を超える年は特例を使わず、一般課税で計算して警告する', () => {
+    const txs = (d: string) => [sales(11_000_000, d), tx({ date: d, amount: 1_100_000 })];
+    const s = settings({ ctTaxable: true, baseYearRevenue: 15_000_000 });
+    const r = computeConsumptionTax(txs('2026-05-01'), s, 2026);
+    expect(r.method).toBe('general');
+    expect(r.total).toBe(900_000);
+    expect(r.warning).toContain('2割特例を使えません');
+    const r27 = computeConsumptionTax(txs('2027-05-01'), s, 2027);
+    expect(r27.method).toBe('general');
+    expect(r27.warning).toContain('3割特例を使えません');
+  });
+
+  it('2年前の売上が税込1,000万円超1,100万円以下なら、特例で計算して確認を促す', () => {
+    const calc = (base: number) =>
+      computeConsumptionTax([sales(11_000_000)], settings({ ctTaxable: true, baseYearRevenue: base }), 2026);
+    expect(calc(10_000_000).warning).toBeNull();
+    expect(calc(11_000_000)).toMatchObject({ method: 'twenty', total: 200_000 });
+    expect(calc(11_000_000).warning).toContain('課税売上高');
+    expect(calc(11_000_001).method).toBe('general');
+  });
+
   it('特例の期間が終わったら計算しない', () => {
     const r = computeConsumptionTax([sales(11_000_000, '2029-05-01')], settings({ ctTaxable: true }), 2029);
     expect(r.method).toBeNull();

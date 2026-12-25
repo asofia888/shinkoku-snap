@@ -19,6 +19,7 @@ export function ConsumptionTaxCard({ ct }: { ct: ConsumptionTaxResult }) {
   return (
     <div className="card table-card">
       <h3>消費税(概算・{APPLIED_METHOD_LABEL[ct.method]})</h3>
+      {ct.warning && <p className="warn-box">{ct.warning}</p>}
       <table>
         <tbody>
           {ct.sales.map((s) => (

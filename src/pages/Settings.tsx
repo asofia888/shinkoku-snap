@@ -13,7 +13,7 @@ import {
   dependentIncomeLimit,
   specificRelativeDeduction,
 } from '../lib/tax';
-import { SIMPLIFIED_TYPES } from '../lib/consumptionTax';
+import { SIMPLIFIED_TYPES, specialMethodStatus } from '../lib/consumptionTax';
 import { lifeInsuranceDeductions } from '../lib/lifeInsurance';
 import { defaultTaxYear } from '../lib/deadlines';
 import { NumField } from '../components/NumField';
@@ -208,6 +208,17 @@ export function Settings() {
           value={s.stockWithheld}
           onChange={(v) => actions.patchSettings({ stockWithheld: v })}
         />
+        <NumField
+          label="上場株式等で源泉徴収された住民税(円)"
+          help="年間取引報告書の住民税の欄(「株式等譲渡所得割額」と「配当割額」)の合計。住民税から差し引き、引ききれない分は還付されます"
+          value={s.stockResidentWithheld}
+          onChange={(v) => actions.patchSettings({ stockResidentWithheld: v })}
+        />
+        {s.stockWithheld > 0 && s.stockResidentWithheld === 0 && (
+          <p className="warn-box">
+            所得税が源泉徴収されている場合は、通常は住民税(5%)も源泉徴収されています。入力しないと住民税の概算が多めになります。
+          </p>
+        )}
       </div>
 
       <div className="card">
@@ -546,6 +557,13 @@ export function Settings() {
                 <small>事前に「簡易課税制度選択届出書」の提出が必要。売上の消費税に業種ごとのみなし仕入率を掛けて計算します</small>
               </span>
             </label>
+            {s.ctMethod === 'special' && specialMethodStatus(prior2Revenue) !== 'ok' && (
+              <p className="warn-box">
+                {specialMethodStatus(prior2Revenue) === 'unavailable'
+                  ? `${state.year - 2}年の売上が1,000万円を超えているため、${state.year}年分は2割特例・3割特例を使えません。一般課税で計算します。簡易課税の届出をしている場合は簡易課税を選んでください。`
+                  : `${state.year - 2}年の売上が1,000万円を超えています。課税売上高(課税事業者だった年は税抜き)が1,000万円を超えていれば、2割特例・3割特例は使えません。`}
+              </p>
+            )}
             {s.ctMethod === 'simplified' && (
               <label className="field">
                 <span>事業区分</span>

@@ -460,16 +460,17 @@ export function Report() {
           <tbody>
             <tr>
               <td>
-                住民税(概算)
+                住民税(概算{calc.residentTax < 0 && '・還付'})
                 <small className="asset-detail">
                   所得割{yen(calc.resident.incomeLevy)}
                   {calc.resident.adjustment > 0 && ` − 調整控除${yen(calc.resident.adjustment)}`}
                   {calc.resident.housingLoanCredit > 0 && ` − 住宅ローン控除${yen(calc.resident.housingLoanCredit)}`}
                   {calc.resident.donationCredit > 0 && ` − 寄附金税額控除${yen(calc.resident.donationCredit)}`}
                   {` + 均等割${yen(calc.resident.perCapita)}`}
+                  {calc.resident.stockWithheld > 0 && ` − 株式等の源泉徴収${yen(calc.resident.stockWithheld)}`}
                 </small>
               </td>
-              <td>{yen(calc.residentTax)}</td>
+              <td>{yen(Math.abs(calc.residentTax))}</td>
             </tr>
             <tr>
               <td>
