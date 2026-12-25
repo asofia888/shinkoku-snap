@@ -26,26 +26,41 @@ async function callApi(items: CategorizeItem[], signal?: AbortSignal): Promise<s
   });
 }
 
+export interface CategorizeResult {
+  /** 勘定科目ID。items と同じ順序・同じ長さ */
+  categories: string[];
+  /** AIで判定できず、キーワードで判定した件数 */
+  failed: number;
+}
+
 /**
  * 摘要から勘定科目IDをAIで推定する。
- * - 戻り値は items と同じ順序・同じ長さ。
- * - 失敗時(API未設定・通信エラー・不正応答など)は端末内のキーワード判定にフォールバックし、例外は投げない。
+ * 失敗時(API未設定・通信エラー・不正応答など)は、判定できなかった残りを端末内のキーワード判定にし、
+ * その件数を failed で返す。例外は投げない。
  */
-export async function aiCategorize(items: CategorizeItem[], signal?: AbortSignal): Promise<string[]> {
-  if (items.length === 0) return [];
+export async function aiCategorize(items: CategorizeItem[], signal?: AbortSignal): Promise<CategorizeResult> {
+  const out: string[] = [];
   try {
-    const out: string[] = [];
     for (let i = 0; i < items.length; i += CHUNK) {
       out.push(...(await callApi(items.slice(i, i + CHUNK), signal)));
     }
-    return out;
   } catch {
-    return items.map((it) => guessCategory(it.description, it.type));
+    // 残りは下でキーワード判定にする
   }
+  const rest = items.slice(out.length);
+  return { categories: [...out, ...rest.map((it) => guessCategory(it.description, it.type))], failed: rest.length };
 }
 
-/** 1件版。失敗時はキーワード判定にフォールバックする。 */
-export async function aiCategorizeOne(description: string, type: TxType, signal?: AbortSignal): Promise<string> {
-  const [cat] = await aiCategorize([{ description, type }], signal);
-  return cat ?? guessCategory(description, type);
+/** AIで判定できなかったときに画面に出す案内 */
+export const AI_FAILED_HINT =
+  'AIの設定(APIキー・モデル)や通信の状態、利用回数の上限が原因のことがあります。';
+
+/** 1件版。失敗時はキーワード判定にし、failed を true にする */
+export async function aiCategorizeOne(
+  description: string,
+  type: TxType,
+  signal?: AbortSignal,
+): Promise<{ category: string; failed: boolean }> {
+  const { categories, failed } = await aiCategorize([{ description, type }], signal);
+  return { category: categories[0], failed: failed > 0 };
 }

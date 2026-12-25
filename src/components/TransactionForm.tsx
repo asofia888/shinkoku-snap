@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Asset, AssetMethod, TAX_CLASS_LABEL, TaxClass, Transaction, TxStatus, TxType } from '../types';
 import { categoriesOf, guessCategory } from '../data/categories';
 import { todayIso, uid, yen } from '../lib/format';
-import { aiCategorizeOne } from '../lib/categorize';
+import { AI_FAILED_HINT, aiCategorizeOne } from '../lib/categorize';
 import { ASSET_THRESHOLD, baseRevenueOf } from '../lib/tax';
 import { defaultTaxClass, effectiveCtMethod } from '../lib/consumptionTax';
 import { grossFromNet, roundGrossFromNet, Withheld, withholdingTaxOf } from '../lib/withholding';
@@ -47,6 +47,7 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
   const [used, setUsed] = useState<{ legal: string; years: string; months: string } | null>(null);
   const [error, setError] = useState('');
   const [guessing, setGuessing] = useState(false);
+  const [aiFailed, setAiFailed] = useState(false);
   const { state, settingsFor } = useStore();
   // 申告区分・消費税の設定は取引の日付の年分のものを使う
   const txYear = Number(date.slice(0, 4)) || new Date().getFullYear();
@@ -100,8 +101,11 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
       return;
     }
     setGuessing(true);
+    setAiFailed(false);
     try {
-      setCategory(await aiCategorizeOne(desc, type));
+      const r = await aiCategorizeOne(desc, type);
+      setCategory(r.category);
+      setAiFailed(r.failed);
     } finally {
       setGuessing(false);
     }
@@ -280,6 +284,7 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
           ))}
         </select>
       </label>
+      {aiFailed && <p className="warn-box">AIで判定できなかったため、キーワードで判定しました。{AI_FAILED_HINT}</p>}
 
       <label className="field">
         <span>状態</span>
