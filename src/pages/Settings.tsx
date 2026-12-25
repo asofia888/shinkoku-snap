@@ -397,6 +397,12 @@ export function Settings() {
           onChange={(v) => actions.patchSettings({ dependentsElderlyCohabiting: v })}
         />
         <NumField
+          label="16歳未満の扶養親族の人数"
+          help={`扶養控除はありませんが、住民税が非課税になる所得の判定に使います${state.year === 2024 ? '。令和6年分の定額減税(1人3万円)の人数にも入ります' : ''}`}
+          value={s.dependentsUnder16}
+          onChange={(v) => actions.patchSettings({ dependentsUnder16: v })}
+        />
+        <NumField
           label="その他の所得控除(円)"
           help="寡婦・ひとり親・障害者・勤労学生控除などの合計(住民税も同じ額で概算します)"
           value={s.otherDeductions}

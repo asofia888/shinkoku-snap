@@ -8,6 +8,7 @@ import {
   salaryIncomeAmount,
   specificRelativeDeduction,
   spouseDeduction,
+  surtaxNames,
 } from './tax';
 
 describe('incomeTaxOf(速算表)', () => {
@@ -380,5 +381,62 @@ describe('computeTax', () => {
       const r = computeTax([small('2026-01-01'), small('2026-02-01'), small('2025-12-01')], settings({ filingType: 'blue65' }), 2026);
       expect(r.smallAssetTotal).toBe(500_000);
     });
+  });
+});
+
+describe('令和6年分の定額減税', () => {
+  const income = (amount: number, year = 2024) => tx({ date: `${year}-05-01`, amount, type: 'income', category: 'sales' });
+
+  it('本人・同一生計配偶者・扶養親族(16歳未満を含む)1人につき3万円を所得税から差し引く', () => {
+    const r = computeTax([income(5_000_000)], settings({ spouse: true, dependents: 1, dependentsUnder16: 1 }), 2024);
+    // 500万−(配偶者38万+扶養38万+基礎48万)=376万円 → 324,500円
+    expect(r.computedTax).toBe(324_500);
+    expect(r.fixedCredit).toEqual({ people: 4, limit: 120_000, applied: 120_000 });
+    expect(r.incomeTax).toBe(204_500);
+    // 復興特別所得税は定額減税の後の額にかかる
+    expect(r.reconstructionTax).toBe(4_294);
+  });
+
+  it('住宅ローン控除の後に差し引き、引ききれない分は還付しない', () => {
+    const r = computeTax([income(2_000_000)], settings({ housingLoanCredit: 60_000, withholding: 10_000 }), 2024);
+    expect(r.computedTax).toBe(76_000);
+    expect(r.fixedCredit).toEqual({ people: 1, limit: 30_000, applied: 16_000 });
+    expect(r.incomeTax).toBe(0);
+    expect(r.finalTax).toBe(-10_000); // 源泉徴収された分だけ
+  });
+
+  it('事業専従者・所得が48万円を超える配偶者は人数に入らない', () => {
+    const people = (patch: Parameters<typeof settings>[0]) =>
+      computeTax([income(5_000_000)], settings({ spouse: true, ...patch }), 2024).fixedCredit?.people;
+    expect(people({})).toBe(2);
+    expect(people({ familySpouseWorker: true })).toBe(1);
+    expect(people({ spouseIncome: 480_001 })).toBe(1);
+  });
+
+  it('合計所得金額1,805万円超、令和6年分以外は対象外', () => {
+    expect(computeTax([income(18_050_000)], settings(), 2024).fixedCredit?.applied).toBe(30_000);
+    expect(computeTax([income(18_050_001)], settings(), 2024).fixedCredit).toBeNull();
+    expect(computeTax([income(5_000_000, 2025)], settings(), 2025).fixedCredit).toBeNull();
+    expect(computeTax([income(5_000_000, 2023)], settings(), 2023).fixedCredit).toBeNull();
+  });
+
+  it('令和7年度の住民税: 合計所得1,000万円超で同一生計配偶者がいれば1万円', () => {
+    const credit = (amount: number, spouse = true) =>
+      computeTax([income(amount)], settings({ spouse }), 2024).resident.fixedCredit;
+    expect(credit(12_000_000)).toBe(10_000);
+    expect(credit(12_000_000, false)).toBe(0);
+    expect(credit(10_000_000)).toBe(0);
+    expect(credit(18_050_001)).toBe(0);
+  });
+});
+
+describe('防衛特別所得税(令和9年分から)', () => {
+  it('税の名前は変わるが、合計の税率は2.1%のまま', () => {
+    expect(surtaxNames(2026).names).toEqual(['復興特別所得税']);
+    expect(surtaxNames(2027).names).toEqual(['防衛特別所得税', '復興特別所得税']);
+    const of = (year: number) =>
+      computeTax([tx({ date: `${year}-05-01`, amount: 5_000_000, type: 'income', category: 'sales' })], settings(), year);
+    expect(of(2027).incomeTax).toBe(of(2026).incomeTax);
+    expect(of(2027).totalTax).toBe(of(2026).totalTax);
   });
 });

@@ -63,6 +63,12 @@ describe('住民税の概算', () => {
     expect(r.perCapita).toBe(5_000);
   });
 
+  it('非課税限度額の人数に、16歳未満の扶養親族を含める', () => {
+    const r = computeTax([sales(1_100_000)], settings({ dependentsUnder16: 1 }), 2026).resident;
+    expect(r.incomeLevy).toBe(0);
+    expect(r.perCapita).toBe(5_000);
+  });
+
   it('株式等で源泉徴収された住民税を差し引き、引ききれない分は還付になる', () => {
     const stock = { socialInsurance: 500_000, stockGains: 1_000_000 };
     const before = computeTax([sales(4_000_000)], settings(stock), 2026);

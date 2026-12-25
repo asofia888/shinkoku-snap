@@ -43,6 +43,8 @@ export interface ResidentTaxResult {
   housingLoanCredit: number;
   /** 寄附金税額控除(基本分+ふるさと納税の特例分) */
   donationCredit: number;
+  /** 定額減税(令和6年分の所得に対する令和7年度の住民税だけ) */
+  fixedCredit: number;
   /** 均等割(森林環境税を含む) */
   perCapita: number;
   /** 上場株式等で源泉徴収された住民税(配当割額・株式等譲渡所得割額) */
@@ -93,7 +95,7 @@ export function computeResidentTax(settings: Settings, year: number, f: Resident
 
   // 非課税限度額(1級地): 単身は合計所得45万円以下、扶養などがいれば 35万円×(本人+人数)+10万円+加算額
   const sameHousehold = s.spouse && !s.familySpouseWorker && s.spouseIncome <= dependentIncomeLimit(year) ? 1 : 0;
-  const people = sameHousehold + s.dependents + s.dependentsSpecial + s.dependentsElderly + s.dependentsElderlyCohabiting;
+  const people = sameHousehold + s.dependents + s.dependentsSpecial + s.dependentsElderly + s.dependentsElderlyCohabiting + s.dependentsUnder16;
   const limit = (extra: number) => (people === 0 ? 450_000 : 350_000 * (1 + people) + 100_000 + extra);
   const incomeLevy = f.totalIncome <= limit(320_000) ? 0 : levyBeforeCheck;
   const perCapita = f.totalIncome <= limit(210_000) ? 0 : 5_000;
@@ -138,8 +140,16 @@ export function computeResidentTax(settings: Settings, year: number, f: Resident
     donationCredit = Math.min(basic + special, afterAdjustment - housingLoanCredit);
   }
 
+  // 令和7年度の定額減税: 本人の合計所得金額が1,000万円超1,805万円以下で、同一生計配偶者がいる場合に1万円。
+  // (配偶者控除を受けられる人・扶養親族の分は、前年の令和6年度の住民税で減税済み)
+  const afterTaxCredits = afterAdjustment - housingLoanCredit - donationCredit;
+  const fixedCredit =
+    year === 2024 && sameHousehold === 1 && f.totalIncome > 10_000_000 && f.totalIncome <= 18_050_000
+      ? Math.min(10_000, afterTaxCredits)
+      : 0;
+
   // 源泉徴収された住民税は所得割から差し引く。引ききれない分は均等割に充て、残りは還付される(1円単位)
-  const afterCredits = afterAdjustment - housingLoanCredit - donationCredit - s.stockResidentWithheld;
+  const afterCredits = afterTaxCredits - fixedCredit - s.stockResidentWithheld;
   const levy = afterCredits >= 0 ? Math.floor(afterCredits / 100) * 100 : afterCredits;
   return {
     taxable,
@@ -148,6 +158,7 @@ export function computeResidentTax(settings: Settings, year: number, f: Resident
     adjustment,
     housingLoanCredit,
     donationCredit,
+    fixedCredit,
     perCapita,
     stockWithheld: s.stockResidentWithheld,
     total: levy + perCapita,
