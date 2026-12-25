@@ -8,8 +8,9 @@ import {
   defaultAmountMode,
   excludeDuplicates,
   parseCsv,
-  ParsedRow,
+  ParsedCsv,
   readFileText,
+  rowKey,
   rowType,
   splitRefunds,
 } from '../lib/csv';
@@ -35,7 +36,8 @@ export function Transactions() {
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [adding, setAdding] = useState(false);
-  const [importRows, setImportRows] = useState<ParsedRow[] | null>(null);
+  const [csv, setCsv] = useState<(ParsedCsv & { text: string }) | null>(null);
+  const importRows = csv?.rows ?? null;
   const [amountMode, setAmountMode] = useState<AmountMode>('sign');
   const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -69,16 +71,22 @@ export function Transactions() {
   const onCsvFile = async (file: File) => {
     try {
       const text = await readFileText(file);
-      const csv = parseCsv(text);
-      if (csv.rows.length === 0) {
+      const parsed = parseCsv(text);
+      if (parsed.rows.length === 0 && parsed.amountColumns.length === 0) {
         alert('CSVから取引を読み取れませんでした。「日付・摘要・金額」を含むCSVを指定してください。');
         return;
       }
-      setAmountMode(defaultAmountMode(csv));
-      setImportRows(csv.rows);
+      setAmountMode(defaultAmountMode(parsed));
+      setCsv({ ...parsed, text });
     } catch {
       alert('ファイルの読み込みに失敗しました。');
     }
+  };
+
+  const closeImport = () => {
+    setCsv(null);
+    // 同じファイルをもう一度選べるようにする
+    if (fileRef.current) fileRef.current.value = '';
   };
 
   const importPlan = useMemo(() => {
@@ -118,12 +126,12 @@ export function Transactions() {
       status: 'pending' as const,
       businessRatio: 100,
       createdAt: Date.now(),
+      importKey: rowKey(r),
       // 入出金の明細の日付は入金日。発生日を後で直せるよう、入金日を別に残す
       ...(type === 'income' && amountMode === 'sign' ? { paidDate: r.date } : {}),
     }));
     actions.addTxs(txs);
-    setImportRows(null);
-    if (fileRef.current) fileRef.current.value = '';
+    closeImport();
   };
 
   return (
@@ -238,14 +246,38 @@ export function Transactions() {
         </Sheet>
       )}
 
-      {importRows && (
-        <Sheet title={`CSV取込(${importRows.length}件)`} onClose={() => setImportRows(null)}>
+      {csv && (
+        <Sheet title={`CSV取込(${csv.rows.length}件)`} onClose={closeImport}>
           <div className="import-box">
             <p className="help">
               読み取った取引は<strong>未仕分け</strong>として追加され、スワイプで仕分けできます。
             </p>
             {state.aiCategorization && (
               <p className="help">AIで勘定科目を自動判定してから取り込みます。</p>
+            )}
+            {csv.amountColumns.length > 1 && (
+              <label className="field">
+                <span>金額の列(下のプレビューの金額が違う場合は選び直してください)</span>
+                <select
+                  value={csv.amountColumn ?? 'auto'}
+                  onChange={(e) => {
+                    const col = e.target.value === 'auto' ? null : Number(e.target.value);
+                    const parsed = parseCsv(csv.text, col);
+                    setCsv({ ...parsed, text: csv.text });
+                    setAmountMode(defaultAmountMode(parsed));
+                  }}
+                >
+                  {csv.amountColumn === null && <option value="auto">自動(行ごとに推測)</option>}
+                  {csv.amountColumns.map((c) => (
+                    <option key={c.index} value={c.index}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {csv.skipped > 0 && (
+              <p className="warn-box">金額を読み取れない行が{csv.skipped}件あり、取り込みません(金額が空欄や0円の行など)。</p>
             )}
             <div className="field">
               <span>金額の扱い(明細の内容から自動で選んでいます。下のプレビューで収入/支出を確認してください)</span>
@@ -297,8 +329,24 @@ export function Transactions() {
               <p className="warn-box">
                 {importPlan.fresh.length === 0
                   ? 'すべて登録済みの取引です。二重計上を防ぐため取り込みません。'
-                  : `うち${importPlan.duplicates}件は登録済みの取引と同じ内容(日付・金額・摘要が一致)のため、二重計上を防ぐために取り込みません。`}
+                  : `うち${importPlan.duplicates}件は登録済みの取引と同じ明細のため、二重計上を防ぐために取り込みません。`}
               </p>
+            )}
+            {importPlan && importPlan.similar.length > 0 && (
+              <div className="warn-box">
+                <p>
+                  日付と金額が同じ取引が登録済みの行が{importPlan.similar.length}
+                  件あります。以前に取り込んで摘要を編集した取引なら、二重計上になります。取り込んだ後、重複していれば削除してください。
+                </p>
+                {importPlan.similar.slice(0, 5).map((r, i) => (
+                  <div key={i} className="import-row">
+                    <span>{r.date}</span>
+                    <span className="import-desc">{r.description}</span>
+                    <span>{yen(Math.abs(r.amount))}</span>
+                  </div>
+                ))}
+                {importPlan.similar.length > 5 && <p className="help">…ほか {importPlan.similar.length - 5} 件</p>}
+              </div>
             )}
             {freshIncomes.length > 0 && (
               <p className="warn-box">
@@ -331,7 +379,7 @@ export function Transactions() {
               </div>
             )}
             <div className="form-actions">
-              <button className="btn ghost" onClick={() => setImportRows(null)} disabled={importing}>
+              <button className="btn ghost" onClick={closeImport} disabled={importing}>
                 キャンセル
               </button>
               <button

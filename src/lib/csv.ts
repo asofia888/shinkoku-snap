@@ -11,6 +11,12 @@ export interface ParsedCsv {
   rows: ParsedRow[];
   /** 見出しに入金・出金の列や残高の列がある(銀行明細) */
   bank: boolean;
+  /** 金額として選べる列(出金・入金が別の列の明細では空) */
+  amountColumns: { index: number; label: string }[];
+  /** 金額として読んだ列。見出しから判断できず、行ごとに推測した場合は null */
+  amountColumn: number | null;
+  /** 日付はあるが金額を読み取れず、取り込まない行の数 */
+  skipped: number;
 }
 
 /** カンマ区切り(ダブルクォート対応)で1行を分割する */
@@ -54,7 +60,8 @@ function parseDateCell(cell: string): string | null {
 
 function parseAmountCell(cell: string): number | null {
   const s = cell.replace(/[¥￥,\s"円]/g, '');
-  if (s === '' || !/^-?\d+(\.\d+)?$/.test(s)) return null;
+  // 0で始まる番号(0012 など)は金額ではない
+  if (s === '' || !/^-?\d+(\.\d+)?$/.test(s) || /^-?0\d/.test(s)) return null;
   const n = Number(s);
   if (!Number.isFinite(n) || n === 0) return null;
   return Math.round(n);
@@ -74,6 +81,20 @@ const IN_HEADER = /入金|預り|預かり|預入|受入/;
 const NOT_AMOUNT_HEADER = /入出金|方法|区分|日|先|内容/;
 const BALANCE_HEADER = /残高|現在.{0,4}高/;
 
+// 金額の列の見出し(優先する順)。利用金額と支払総額(手数料込み)があれば利用金額を使う
+const AMOUNT_HEADERS = [/利用金額|取引金額|入出金/, /金額/, /利用額|支払額|請求額|総額|代金/];
+const NOT_MAIN_AMOUNT = /手数料|外貨|現地|消費税|税額|税率|残高|番号|区分|レート/;
+/** 数字が入っていても金額ではない列の見出し */
+const NUMBER_HEADER = /番号|コード|回数|件数|残高|手数料|レート|税率|^(no\.?|id|#)$/i;
+
+function detectAmountColumn(cells: string[]): number | null {
+  for (const re of AMOUNT_HEADERS) {
+    const i = cells.findIndex((c) => re.test(c) && !NOT_MAIN_AMOUNT.test(c));
+    if (i >= 0) return i;
+  }
+  return null;
+}
+
 function detectSplitColumns(cells: string[]): SplitColumns | null {
   const find = (re: RegExp) => cells.findIndex((c) => re.test(c) && !NOT_AMOUNT_HEADER.test(c));
   const out = find(OUT_HEADER);
@@ -90,11 +111,18 @@ function detectSplitColumns(cells: string[]): SplitColumns | null {
  * 銀行・カード明細などのCSVから「日付・金額・摘要」を推測して取り込む。
  * 各行について、日付らしいセル → 金額らしいセル → 残りで最長のテキストを摘要とする。
  * 見出し行に「出金」「入金」の列があれば、出金をマイナス・入金をプラスの金額として読む。
+ * 見出し行に「利用金額」などの列があれば、その列だけを金額として読む(伝票番号などを金額と読み違えないように)。
+ * chosenColumn は画面で選んだ金額の列で、見出しからの判断より優先する。
  */
-export function parseCsv(text: string): ParsedCsv {
+export function parseCsv(text: string, chosenColumn: number | null = null): ParsedCsv {
   const rows: ParsedRow[] = [];
   let split: SplitColumns | null = null;
   let bank = false;
+  let header: string[] = [];
+  let amountColumn: number | null = chosenColumn;
+  let skipped = 0;
+  let dated = 0;
+  const numericCells = new Map<number, { count: number; sample: string }>();
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
@@ -108,8 +136,21 @@ export function parseCsv(text: string): ParsedCsv {
       // 日付のない行は見出し行の候補
       split = detectSplitColumns(cells) ?? split;
       if (split || cells.some((c) => BALANCE_HEADER.test(c))) bank = true;
+      const isHeader = cells.length > 1 && cells.every((c) => parseAmountCell(c) === null);
+      const col = isHeader ? detectAmountColumn(cells) : null;
+      // 明細の途中の「小計金額」などの行を見出しと取り違えないよう、2行目以後は日付の列の見出しがある場合だけにする
+      if (isHeader && (cells.some((c) => /日/.test(c)) || (dated === 0 && col !== null))) {
+        header = cells;
+        if (chosenColumn === null) amountColumn = col;
+      }
       continue;
     }
+    dated += 1;
+    cells.forEach((c, i) => {
+      if (parseAmountCell(c) === null || parseDateCell(c) !== null || NUMBER_HEADER.test(header[i] ?? '')) return;
+      const n = numericCells.get(i);
+      numericCells.set(i, { count: (n?.count ?? 0) + 1, sample: n?.sample ?? c });
+    });
     const date = parseDateCell(cells[dateIdx]);
     used.add(dateIdx);
     if (split) {
@@ -117,9 +158,12 @@ export function parseCsv(text: string): ParsedCsv {
       const inn = parseAmountCell(cells[split.in] ?? '');
       const net = Math.abs(inn ?? 0) - Math.abs(out ?? 0);
       if (net !== 0) amount = net;
+    } else if (amountColumn !== null) {
+      amount = parseAmountCell(cells[amountColumn] ?? '');
+      used.add(amountColumn);
     } else {
       cells.forEach((c, i) => {
-        if (amount === null && !used.has(i)) {
+        if (amount === null && !used.has(i) && parseDateCell(c) === null && !NUMBER_HEADER.test(header[i] ?? '')) {
           const a = parseAmountCell(c);
           if (a !== null) {
             amount = a;
@@ -137,8 +181,15 @@ export function parseCsv(text: string): ParsedCsv {
     });
 
     if (date && amount !== null) rows.push({ date, description: desc || '取引', amount });
+    else skipped += 1;
   }
-  return { rows, bank };
+  const amountColumns = split
+    ? []
+    : [...numericCells.entries()]
+        .filter(([i, n]) => n.count * 2 >= dated || i === amountColumn)
+        .sort((a, b) => a[0] - b[0])
+        .map(([index, n]) => ({ index, label: `${header[index] || `${index + 1}列目`}(例: ${n.sample})` }));
+  return { rows, bank, amountColumns, amountColumn: split ? null : amountColumn, skipped };
 }
 
 /**
@@ -176,29 +227,54 @@ function txKey(date: string, amount: number, description: string): string {
   return `${date}|${Math.abs(amount)}|${description}`;
 }
 
+/** 明細の行を見分けるキー。取込時に取引へ記録し、摘要や金額を編集した後の再取込でも同じ行とわかるようにする */
+export function rowKey(r: ParsedRow): string {
+  return txKey(r.date, r.amount, r.description);
+}
+
 /**
  * 登録済みの取引と同じもの(日付・金額・摘要が一致)を除く。二重取込による二重計上を防ぐ。
+ * 取込時のキーがある取引はそのキーで比べる。キーのない取引と日付・金額だけが同じ行は、
+ * 摘要を編集した取引の可能性があるため similar として知らせる(別の取引のこともあるので除かない)。
  * 件数で突き合わせるので、同じ日に同額の買い物が2回あるような明細は初回は2件とも残る。
  */
 export function excludeDuplicates(
   rows: ParsedRow[],
   existing: Transaction[],
-): { fresh: ParsedRow[]; duplicates: number } {
+): { fresh: ParsedRow[]; duplicates: number; similar: ParsedRow[] } {
   const remaining = new Map<string, number>();
+  const unkeyed: { key: string; dateAmount: string }[] = [];
   for (const t of existing) {
     // 源泉徴収を入力した収入は額面で登録されているので、明細の入金額(手取り)と突き合わせる
     // 発生日を直した売上も、明細の日付(入金日)で突き合わせる
-    const k = txKey(t.paidDate ?? t.date, t.amount - (t.withholding ?? 0), t.description);
+    const date = t.paidDate ?? t.date;
+    const amount = t.amount - (t.withholding ?? 0);
+    const k = t.importKey ?? txKey(date, amount, t.description);
+    if (!t.importKey) unkeyed.push({ key: k, dateAmount: txKey(date, amount, '') });
     remaining.set(k, (remaining.get(k) ?? 0) + 1);
   }
   const fresh: ParsedRow[] = [];
   for (const r of rows) {
-    const k = txKey(r.date, r.amount, r.description);
+    const k = rowKey(r);
     const n = remaining.get(k) ?? 0;
     if (n > 0) remaining.set(k, n - 1);
     else fresh.push(r);
   }
-  return { fresh, duplicates: rows.length - fresh.length };
+  // 完全に一致しなかった、キーのない登録済みの取引
+  const left = new Map<string, number>();
+  for (const u of unkeyed) {
+    const n = remaining.get(u.key) ?? 0;
+    if (n <= 0) continue;
+    remaining.set(u.key, n - 1);
+    left.set(u.dateAmount, (left.get(u.dateAmount) ?? 0) + 1);
+  }
+  const similar = fresh.filter((r) => {
+    const k = txKey(r.date, r.amount, '');
+    const n = left.get(k) ?? 0;
+    if (n > 0) left.set(k, n - 1);
+    return n > 0;
+  });
+  return { fresh, duplicates: rows.length - fresh.length, similar };
 }
 
 /** UTF-8 → 失敗したら Shift_JIS で読む(国内銀行CSV対応) */

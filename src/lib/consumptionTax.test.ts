@@ -59,6 +59,18 @@ describe('computeConsumptionTax', () => {
     expect(r.method).toBeNull();
   });
 
+  it('還付になる場合は100円未満を切り捨てず、1円単位で計算する', () => {
+    const r = computeConsumptionTax(
+      [sales(1_100_000), tx({ date: '2026-05-01', amount: 3_333_333 })],
+      settings({ ctTaxable: true, ctMethod: 'general' }),
+      2026,
+    );
+    // 78,000 − 236,363 = −158,363、地方消費税はその22/78
+    expect(r.nationalTax).toBe(-158_363);
+    expect(r.localTax).toBe(-44_666);
+    expect(r.total).toBe(-203_029);
+  });
+
   it('簡易課税(第5種・みなし仕入率50%)', () => {
     const r = computeConsumptionTax(
       [sales(11_000_000)],

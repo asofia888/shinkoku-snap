@@ -97,7 +97,7 @@ export interface ConsumptionTaxResult {
   salesTax: number;
   /** 控除対象仕入税額(国税分) */
   deduction: number;
-  /** 差引税額(国税分。100円未満切捨て。マイナスは還付) */
+  /** 差引税額(国税分。100円未満切捨て。マイナスは還付で1円単位) */
   nationalTax: number;
   /** 地方消費税 */
   localTax: number;
@@ -205,8 +205,11 @@ export function computeConsumptionTax(transactions: Transaction[], settings: Set
     }
   }
 
-  const nationalTax = floorTo(salesTax - deduction, 100);
-  const localTax = floorTo((nationalTax * 22) / 78, 100);
+  // 納める税額は100円未満切捨て、還付される税額は1円単位
+  const diff = salesTax - deduction;
+  const unit = diff >= 0 ? 100 : 1;
+  const nationalTax = floorTo(diff, unit);
+  const localTax = floorTo((nationalTax * 22) / 78, unit);
   if (method === 'twenty' || method === 'thirty') {
     notes.push(
       `${APPLIED_METHOD_LABEL[method]}は、インボイス登録をきっかけに免税事業者から課税事業者になった個人事業者が使えます(2年前の課税売上高が1,000万円超の年は使えません)。`,

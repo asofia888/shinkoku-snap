@@ -34,7 +34,10 @@ export const CATEGORIES: Category[] = [
     id: 'communication',
     label: '通信費',
     type: 'expense',
-    keywords: ['docomo', 'ドコモ', 'au', 'kddi', 'ソフトバンク', 'softbank', '楽天モバイル', 'ahamo', 'povo', 'wi-fi', 'wifi', 'ocn', 'nuro', 'プロバイダ', 'サーバ', 'さくらインターネット', 'aws', 'クラウド', 'ドメイン', '切手', '郵便'],
+    keywords: ['docomo', 'ドコモ', 'au', 'kddi', 'ソフトバンク', 'softbank', '楽天モバイル', 'ahamo', 'povo', 'wi-fi', 'wifi', 'ocn', 'nuro', 'プロバイダ', 'サーバ', 'さくらインターネット', 'aws', 'クラウド', 'ドメイン', '切手', '郵便',
+      // クラウドサービス・ソフトの利用料
+      'adobe', 'アドビ', 'openai', 'chatgpt', 'anthropic', 'claude', 'workspace', 'google cloud', 'google*cloud', 'google one', 'microsoft 365', 'microsoft365', 'office 365', 'icloud', 'dropbox', 'notion', 'slack', 'zoom.us', 'zoom video', 'github', 'canva', 'figma'],
+    exclude: ['クラウドワークス', 'クラウドソーシング', 'クラウドファンディング'],
   },
   {
     id: 'supplies',
