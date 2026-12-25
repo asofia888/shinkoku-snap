@@ -19,6 +19,13 @@ describe('nonExpenseWarning', () => {
     expect(nonExpenseWarning(desc)).toContain(expected);
   });
 
+  it('生命保険・地震保険は、控除額ではなく支払った保険料の入力を案内する', () => {
+    expect(nonExpenseWarning('日本生命 保険料')).toContain('区分ごとに支払った保険料を入力');
+    const quake = nonExpenseWarning('地震保険 自宅');
+    expect(quake).toContain('「支払った地震保険料」に支払額を入力');
+    expect(quake).not.toContain('その他の所得控除');
+  });
+
   it.each(['JR東日本 新幹線', '全国保証 家賃保証料', '事業税 第1期', 'さくらインターネット', '火災保険(事務所)'])(
     '経費になりうるものは null: %s',
     (desc) => {

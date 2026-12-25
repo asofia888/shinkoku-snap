@@ -3,8 +3,8 @@ import { Asset, AssetMethod, TAX_CLASS_LABEL, TaxClass, Transaction, TxStatus, T
 import { categoriesOf, guessCategory } from '../data/categories';
 import { todayIso, uid, yen } from '../lib/format';
 import { aiCategorizeOne } from '../lib/categorize';
-import { ASSET_THRESHOLD } from '../lib/tax';
-import { defaultTaxClass } from '../lib/consumptionTax';
+import { ASSET_THRESHOLD, baseRevenueOf } from '../lib/tax';
+import { defaultTaxClass, effectiveCtMethod } from '../lib/consumptionTax';
 import { grossFromNet, roundGrossFromNet, Withheld, withholdingTaxOf } from '../lib/withholding';
 import { nonExpenseWarning } from '../lib/nonExpense';
 import { transferWarning } from '../lib/transfer';
@@ -47,12 +47,14 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
   const [used, setUsed] = useState<{ legal: string; years: string; months: string } | null>(null);
   const [error, setError] = useState('');
   const [guessing, setGuessing] = useState(false);
-  const { settingsFor } = useStore();
+  const { state, settingsFor } = useStore();
   // 申告区分・消費税の設定は取引の日付の年分のものを使う
-  const txSettings = settingsFor(Number(date.slice(0, 4)) || new Date().getFullYear());
+  const txYear = Number(date.slice(0, 4)) || new Date().getFullYear();
+  const txSettings = settingsFor(txYear);
   const aiOn = txSettings.aiCategorization;
   const isBlue = txSettings.filingType !== 'white';
-  const { ctTaxable, ctMethod } = txSettings;
+  const { ctTaxable } = txSettings;
+  const ctMethod = effectiveCtMethod(txSettings.ctMethod, baseRevenueOf(state.transactions, txSettings, txYear));
   // 税区分が計算に影響するのは、売上(全方式)と一般課税の経費
   const showTaxClass = ctTaxable && (type === 'income' || ctMethod === 'general');
   const amt = Math.round(Number(amount));

@@ -131,7 +131,9 @@ export function Home({ onNavigate }: HomeProps) {
             {calc.withholding > 0 && <> − 源泉徴収 {yen(calc.withholding)}</>}
             {calc.prepaidTax > 0 && <> − 予定納税 {yen(calc.prepaidTax)}</>}
           </span>
-          <span>住民税(概算) {yen(calc.residentTax)}</span>
+          <span>
+            住民税(概算{calc.residentTax < 0 && '・還付'}) {yen(Math.abs(calc.residentTax))}
+          </span>
           {calc.businessTax > 0 && <span>個人事業税(概算) {yen(calc.businessTax)}</span>}
           {ct.method && <span>消費税(概算) {yen(ct.total)}</span>}
         </div>

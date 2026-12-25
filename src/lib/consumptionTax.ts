@@ -1,4 +1,4 @@
-import { Settings, TaxClass, Transaction } from '../types';
+import { ConsumptionTaxMethod, Settings, TaxClass, Transaction } from '../types';
 import { baseRevenueOf } from './tax';
 
 /** 勘定科目ごとの既定の税区分(取引ごとに変更できる) */
@@ -65,6 +65,20 @@ export function noInvoiceCreditPercent(date: string): number {
   return 0;
 }
 
+/**
+ * 2割特例・3割特例を使えるか。基準期間(2年前)の課税売上高が1,000万円を超える年は使えない。
+ * 入力・集計しているのは税込みの収入なので、1,100万円までは税抜きで1,000万円以下の可能性がある(check)。
+ */
+export function specialMethodStatus(baseYearRevenue: number): 'ok' | 'check' | 'unavailable' {
+  if (baseYearRevenue <= 10_000_000) return 'ok';
+  return baseYearRevenue <= 11_000_000 ? 'check' : 'unavailable';
+}
+
+/** 実際に計算に使う方法。2割特例・3割特例を使えない年は一般課税 */
+export function effectiveCtMethod(method: ConsumptionTaxMethod, baseYearRevenue: number): ConsumptionTaxMethod {
+  return method === 'special' && specialMethodStatus(baseYearRevenue) === 'unavailable' ? 'general' : method;
+}
+
 export type AppliedMethod = 'twenty' | 'thirty' | 'simplified' | 'general';
 
 export const APPLIED_METHOD_LABEL: Record<AppliedMethod, string> = {
@@ -92,6 +106,8 @@ export interface ConsumptionTaxResult {
   /** 2年前(基準期間)の事業の収入 */
   baseYearRevenue: number;
   notes: string[];
+  /** 選んだ方法を使えない・使えない可能性がある場合の警告 */
+  warning: string | null;
 }
 
 const floorTo = (n: number, unit: number) => Math.trunc(n / unit) * unit;
@@ -115,6 +131,7 @@ export function computeConsumptionTax(transactions: Transaction[], settings: Set
     total: 0,
     baseYearRevenue,
     notes,
+    warning: null,
   };
 
   if (!settings.ctTaxable) {
@@ -127,12 +144,21 @@ export function computeConsumptionTax(transactions: Transaction[], settings: Set
   }
 
   let method: AppliedMethod;
+  let warning: string | null = null;
   if (settings.ctMethod === 'special') {
     if (year <= 2026) method = 'twenty';
     else if (year <= 2028) method = 'thirty';
     else {
       notes.push('2割特例は令和8年分、3割特例は令和10年分までです。簡易課税か一般課税を選んでください。');
       return empty;
+    }
+    const special = APPLIED_METHOD_LABEL[method];
+    const status = specialMethodStatus(baseYearRevenue);
+    if (status === 'unavailable') {
+      method = 'general';
+      warning = `${year - 2}年(2年前)の売上が1,000万円を超えているため、${year}年分は${special}を使えません。代わりに一般課税で計算しています。簡易課税の届出をしている場合は、「設定」で簡易課税を選んでください。2年前の売上に非課税・対象外の収入が含まれている場合は、「設定」の2年前の収入金額にそれを除いた額を入力してください。`;
+    } else if (status === 'check') {
+      warning = `${year - 2}年(2年前)の売上が1,000万円を超えています。課税売上高(${year - 2}年に課税事業者だった場合は税抜き、免税事業者だった場合は受け取った金額そのまま)が1,000万円を超えていれば、${special}は使えません。`;
     }
   } else {
     method = settings.ctMethod;
@@ -188,5 +214,5 @@ export function computeConsumptionTax(transactions: Transaction[], settings: Set
   }
   notes.push('消費税は税込経理で計算しています。納めた消費税は、納付した年の経費(租税公課)になります。');
 
-  return { method, sales, salesTax, deduction, nationalTax, localTax, total: nationalTax + localTax, baseYearRevenue, notes };
+  return { method, sales, salesTax, deduction, nationalTax, localTax, total: nationalTax + localTax, baseYearRevenue, notes, warning };
 }

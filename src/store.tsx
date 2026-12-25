@@ -350,7 +350,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // 容量超過など。アプリは動作継続し、画面で知らせる
       ok = false;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 外部(localStorage)への書き込みの成否を画面に反映する
     setSaveFailed(!ok);
   }, [state]);
 

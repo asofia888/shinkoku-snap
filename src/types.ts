@@ -212,6 +212,8 @@ export interface YearSettings {
   stockDividends: number;
   /** 上場株式等で源泉徴収された所得税(復興特別所得税を含む) */
   stockWithheld: number;
+  /** 上場株式等で源泉徴収された住民税(配当割額・株式等譲渡所得割額) */
+  stockResidentWithheld: number;
   /** 消費税の課税事業者(インボイス登録または2年前の課税売上高が1,000万円超) */
   ctTaxable: boolean;
   ctMethod: ConsumptionTaxMethod;
@@ -289,6 +291,7 @@ export const DEFAULT_YEAR_SETTINGS: YearSettings = {
   stockGains: 0,
   stockDividends: 0,
   stockWithheld: 0,
+  stockResidentWithheld: 0,
   ctTaxable: false,
   ctMethod: 'special',
   ctSimplifiedType: 5,
