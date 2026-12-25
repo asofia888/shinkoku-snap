@@ -13,6 +13,7 @@ import {
   rowType,
   splitRefunds,
 } from '../lib/csv';
+import { transferWarning } from '../lib/transfer';
 import { aiCategorize } from '../lib/categorize';
 import { Sheet } from '../components/Sheet';
 import { TransactionForm } from '../components/TransactionForm';
@@ -86,6 +87,11 @@ export function Transactions() {
     return { ...excludeDuplicates(rows, state.transactions), refunds };
   }, [importRows, amountMode, state.transactions]);
 
+  const freshIncomes = importPlan && amountMode === 'sign' ? importPlan.fresh.filter((r) => r.amount > 0) : [];
+  const earlyIncomes = freshIncomes.filter((r) => /^\d{4}-0[12]-/.test(r.date)).length;
+  const transferCount =
+    importPlan?.fresh.filter((r) => transferWarning(r.description, rowType(r, amountMode)) !== null).length ?? 0;
+
   const confirmImport = async () => {
     if (!importPlan || importPlan.fresh.length === 0 || importing) return;
     const typed = importPlan.fresh.map((r) => ({ r, type: rowType(r, amountMode) }));
@@ -112,6 +118,8 @@ export function Transactions() {
       status: 'pending' as const,
       businessRatio: 100,
       createdAt: Date.now(),
+      // 入出金の明細の日付は入金日。発生日を後で直せるよう、入金日を別に残す
+      ...(type === 'income' && amountMode === 'sign' ? { paidDate: r.date } : {}),
     }));
     actions.addTxs(txs);
     setImportRows(null);
@@ -290,6 +298,18 @@ export function Transactions() {
                 {importPlan.fresh.length === 0
                   ? 'すべて登録済みの取引です。二重計上を防ぐため取り込みません。'
                   : `うち${importPlan.duplicates}件は登録済みの取引と同じ内容(日付・金額・摘要が一致)のため、二重計上を防ぐために取り込みません。`}
+              </p>
+            )}
+            {freshIncomes.length > 0 && (
+              <p className="warn-box">
+                収入{freshIncomes.length}件は、明細の日付(入金日)で登録します。売上は納品・サービスの提供を終えた日(発生日)の年分に計上するため、年をまたぐ入金は取込後に「取引」で発生日を直してください。
+                {earlyIncomes > 0 && `1〜2月の入金が${earlyIncomes}件あり、前年分の売上の可能性があります。`}
+              </p>
+            )}
+            {transferCount > 0 && (
+              <p className="warn-box">
+                カードの引き落とし・ATM・口座間の振替のように見える行が{transferCount}
+                件あります。計上すると二重になることがあるため、仕分けカードの案内を確認して「対象外」にしてください。
               </p>
             )}
             {importPlan && importPlan.fresh.length > 0 && (

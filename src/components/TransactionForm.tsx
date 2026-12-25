@@ -7,6 +7,7 @@ import { ASSET_THRESHOLD } from '../lib/tax';
 import { defaultTaxClass } from '../lib/consumptionTax';
 import { grossFromNet, roundGrossFromNet, Withheld, withholdingTaxOf } from '../lib/withholding';
 import { nonExpenseWarning } from '../lib/nonExpense';
+import { transferWarning } from '../lib/transfer';
 import { smallAssetLimit, usedAssetLife } from '../lib/depreciation';
 import { useStore } from '../store';
 
@@ -30,6 +31,7 @@ interface TransactionFormProps {
 export function TransactionForm({ initial, onSave, onDelete, onClose }: TransactionFormProps) {
   const [type, setType] = useState<TxType>(initial?.type ?? 'expense');
   const [date, setDate] = useState(initial?.date ?? todayIso());
+  const [paidDate, setPaidDate] = useState(initial?.paidDate ?? '');
   const [amount, setAmount] = useState(initial ? String(initial.amount) : '');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [category, setCategory] = useState(initial?.category ?? 'misc');
@@ -62,6 +64,7 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
   // 源泉徴収後の入金額(手取り)のまま入力しているように見える場合の額面
   const netHint = type === 'income' && !withheld && amt > 0 ? roundGrossFromNet(amt) : null;
   const notExpense = type === 'expense' && status === 'business' ? nonExpenseWarning(description) : null;
+  const caution = notExpense ?? (status === 'business' ? transferWarning(description, type) : null);
 
   const applyWithheld = (w: Withheld) => {
     setWithheld(true);
@@ -144,6 +147,7 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
       taxClass,
       noInvoice: type === 'expense' && noInvoice ? true : undefined,
       withholding: withholdingToSave,
+      paidDate: type === 'income' && paidDate ? paidDate : undefined,
     });
   };
 
@@ -159,9 +163,19 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
       </div>
 
       <label className="field">
-        <span>日付</span>
+        <span>{type === 'income' ? '発生日(納品・サービスの提供を終えた日)' : '日付'}</span>
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </label>
+
+      {type === 'income' && (
+        <label className="field">
+          <span>入金日(任意)</span>
+          <input type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} />
+          <small className="help">
+            売上は入金日ではなく発生日の年分に計上します。12月に納品して翌年1月に入金された売上は、発生日を12月にしてください。
+          </small>
+        </label>
+      )}
 
       <label className="field">
         <span>金額(円)</span>
@@ -239,9 +253,9 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
           onChange={(e) => setDescription(e.target.value)}
         />
       </label>
-      {notExpense && (
+      {caution && (
         <p className="warn-box">
-          {notExpense}
+          {caution}
           <button type="button" className="mini-btn" onClick={() => setStatus('private')}>
             対象外にする
           </button>

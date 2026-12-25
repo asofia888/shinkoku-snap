@@ -151,8 +151,11 @@ function sanitizeTx(raw: unknown): Transaction | null {
       t.type === 'income' && isAmount(t.withholding) && t.withholding > 0 && t.withholding < amount
         ? Math.round(t.withholding)
         : undefined,
+    paidDate: t.type === 'income' && isIsoDate(t.paidDate) ? t.paidDate : undefined,
   };
 }
+
+const isIsoDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 const TAX_CLASSES: TaxClass[] = ['std', 'food', 'news', 'none'];
 
@@ -253,6 +256,21 @@ export function sanitizeState(raw: unknown): State {
   };
 }
 
+/**
+ * ほかのタブが保存したデータ。表示中の年分だけはこのタブのものを使う。
+ * データが消えた・壊れている場合は null(このタブのデータを残す)
+ */
+export function stateFromOtherTab(raw: string | null, year: number): State | null {
+  if (!raw) return null;
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (typeof data !== 'object' || data === null || !('transactions' in data)) return null;
+    return { ...sanitizeState(data), year };
+  } catch {
+    return null;
+  }
+}
+
 function loadInitial(): State {
   let raw: string | null = null;
   try {
@@ -316,10 +334,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [backup, setBackup] = useState(loadBackupStatus);
   const [saveFailed, setSaveFailed] = useState(false);
 
+  // このタブが最後に読み書きした保存データと、ほかのタブから取り込んだ状態
+  const lastRaw = useRef<string | null>(null);
+  const adopted = useRef<State | null>(null);
+
   useEffect(() => {
+    // ほかのタブから取り込んだ状態は保存済み。書き戻すとタブどうしで保存を繰り返してしまう
+    if (state === adopted.current) return;
     let ok = true;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const raw = JSON.stringify(state);
+      localStorage.setItem(STORAGE_KEY, raw);
+      lastRaw.current = raw;
     } catch {
       // 容量超過など。アプリは動作継続し、画面で知らせる
       ok = false;
@@ -349,6 +375,38 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // 保存失敗は本体の保存側で知らせる
     }
   }, [backup]);
+
+  // 複数のタブで開いているとき、ほかのタブの変更を取り込む(古いデータで上書きして消さないように)。
+  // 停止していたタブには storage イベントが届かないことがあるため、表示に戻ったときにも確認する
+  const { year } = state;
+  useEffect(() => {
+    const sync = () => {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw === lastRaw.current) return;
+      const next = stateFromOtherTab(raw, year);
+      if (!next) return;
+      lastRaw.current = raw;
+      adopted.current = next;
+      initial.current = next; // このタブでの変更には数えない
+      dispatch({ type: 'replaceAll', state: next });
+      setBackup(loadBackupStatus());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY) sync();
+      else if (e.key === BACKUP_META_KEY) setBackup(loadBackupStatus());
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') sync();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pageshow', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [year]);
 
   // データができたら、ブラウザに保存データを消されにくくするよう要求する(対応ブラウザのみ)
   const hasData = state.transactions.length > 0;

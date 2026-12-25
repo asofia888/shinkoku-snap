@@ -332,13 +332,12 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
   // 合計所得金額は繰越控除の前の金額(配偶者控除・基礎控除などの判定に使う)
   const totalIncome = Math.max(0, generalIncome) + stockIncome;
 
-  // 繰越控除: 株式等の譲渡損失は株式等の所得から、純損失は総所得金額→株式等の所得の順に差し引く
+  // 繰越控除: 株式等の譲渡損失は株式等の所得から、純損失は総所得金額からだけ差し引く
+  // (申告分離課税の株式等の所得からは差し引けない)
   const stockLossCarryforward = Math.min(settings.carriedStockLoss, stockIncome);
-  const lossFromGeneral = Math.min(settings.carriedLoss, Math.max(0, generalIncome));
-  const lossFromStock = Math.min(settings.carriedLoss - lossFromGeneral, stockIncome - stockLossCarryforward);
-  const lossCarryforward = lossFromGeneral + lossFromStock;
-  const generalAfterLoss = Math.max(0, generalIncome) - lossFromGeneral;
-  const stockAfterLoss = stockIncome - stockLossCarryforward - lossFromStock;
+  const lossCarryforward = Math.min(settings.carriedLoss, Math.max(0, generalIncome));
+  const generalAfterLoss = Math.max(0, generalIncome) - lossCarryforward;
+  const stockAfterLoss = stockIncome - stockLossCarryforward;
   // 総所得金額等(医療費控除・寄附金控除の限度の計算に使う。繰越控除の後)
   const incomeForLimits = generalAfterLoss + stockAfterLoss;
   // 翌年以後に繰り越す損失。純損失を繰り越せるのは青色申告の年の損失だけ(3年を過ぎた分は入力から除いてもらう)

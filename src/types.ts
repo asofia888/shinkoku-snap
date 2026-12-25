@@ -5,7 +5,7 @@ export type TxStatus = 'pending' | 'business' | 'private';
 
 export interface Transaction {
   id: string;
-  /** YYYY-MM-DD */
+  /** 発生日(YYYY-MM-DD)。売上は納品・サービスの提供を終えた日。この日付の年分に計上する */
   date: string;
   description: string;
   /** 正の金額(円) */
@@ -26,6 +26,8 @@ export interface Transaction {
   noInvoice?: boolean;
   /** 源泉徴収税額(収入のみ)。amount は源泉徴収される前の額面 */
   withholding?: number;
+  /** 入金日(収入のみ。YYYY-MM-DD)。銀行明細から取り込むと、発生日を直しても入金日はここに残る */
+  paidDate?: string;
 }
 
 /**

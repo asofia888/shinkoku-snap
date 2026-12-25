@@ -1,4 +1,4 @@
-import { Settings, Transaction, TxStatus, TxType } from '../types';
+import { Transaction, TxStatus, TxType, YearSettings } from '../types';
 import { guessCategory } from '../data/categories';
 import { uid } from './format';
 import { withholdingTaxOf } from './withholding';
@@ -20,8 +20,15 @@ function withheld(date: string, description: string, gross: number): Transaction
   return { ...mk(date, description, gross, 'income', 'sales', 'business'), withholding: withholdingTaxOf(gross) };
 }
 
+/** サンプルの設定のうち、まだ入力していない(0円の)項目だけを返す。入力済みの金額は上書きしない */
+export function unsetOnly(sample: Partial<YearSettings>, current: YearSettings): Partial<YearSettings> {
+  return Object.fromEntries(
+    Object.entries(sample).filter(([k]) => current[k as keyof YearSettings] === 0),
+  ) as Partial<YearSettings>;
+}
+
 /** 動作確認用のサンプルデータ(1〜6月の取引+未仕分け数件) */
-export function makeDemoData(year: number): { transactions: Transaction[]; settings: Partial<Settings> } {
+export function makeDemoData(year: number): { transactions: Transaction[]; settings: Partial<YearSettings> } {
   const y = year;
   const txs: Transaction[] = [];
   const salesByMonth = [550_000, 620_000, 480_000, 660_000, 590_000, 640_000];

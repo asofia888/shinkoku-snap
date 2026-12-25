@@ -5,6 +5,8 @@ import { fullDate, yen } from '../lib/format';
 import { ASSET_THRESHOLD } from '../lib/tax';
 import { roundGrossFromNet } from '../lib/withholding';
 import { nonExpenseWarning } from '../lib/nonExpense';
+import { transferWarning } from '../lib/transfer';
+import { maybePriorYearSale } from '../lib/accrual';
 
 interface SwipeDeckProps {
   deck: Transaction[];
@@ -93,6 +95,7 @@ export function SwipeDeck({ deck, onDecide, canUndo, onUndo }: SwipeDeckProps) {
             const noOpacity = isLeaving && leaving.dir === -1 ? 1 : isTop ? Math.min(1, Math.max(0, -drag.dx) / THRESHOLD) : 0;
             const netHint = t.type === 'income' && !t.withholding ? roundGrossFromNet(t.amount) : null;
             const notExpense = t.type === 'expense' ? nonExpenseWarning(t.description) : null;
+            const transfer = notExpense ? null : transferWarning(t.description, t.type);
 
             return (
               <div
@@ -137,7 +140,17 @@ export function SwipeDeck({ deck, onDecide, canUndo, onUndo }: SwipeDeckProps) {
                     {notExpense}(左にスワイプで対象外)
                   </div>
                 )}
-                {t.type === 'expense' && t.amount >= ASSET_THRESHOLD && !t.asset && !notExpense && (
+                {transfer && (
+                  <div className="scard-note danger">
+                    {transfer}(左にスワイプで対象外)
+                  </div>
+                )}
+                {!transfer && maybePriorYearSale(t) && (
+                  <div className="scard-note">
+                    前年中に納品・提供を終えた仕事の入金なら、前年分の売上です。計上後に「取引」で発生日を直してください
+                  </div>
+                )}
+                {t.type === 'expense' && t.amount >= ASSET_THRESHOLD && !t.asset && !notExpense && !transfer && (
                   <div className="scard-note">
                     10万円以上の機材は減価償却が必要な場合あり。計上後に「取引」で設定できます
                   </div>

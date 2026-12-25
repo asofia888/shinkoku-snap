@@ -6,8 +6,9 @@ export const BACKUP_REMIND_DAYS = 14;
 
 const DAY = 86_400_000;
 
-export function downloadBackup(state: State): void {
-  downloadText(
+/** バックアップを書き出す。共有をキャンセルした場合などは false(バックアップ済みとして記録しないこと) */
+export function downloadBackup(state: State): Promise<boolean> {
+  return downloadText(
     `shinkoku-snap-backup-${new Date().toISOString().slice(0, 10)}.json`,
     JSON.stringify({ ...state, exportedAt: new Date().toISOString() }, null, 2),
     'application/json',

@@ -12,6 +12,8 @@ import { FormGuideCard } from '../components/report/FormGuideCard';
 import { assetLabel, FILING_LABEL } from '../types';
 import { roundGrossFromNet } from '../lib/withholding';
 import { nonExpenseWarning } from '../lib/nonExpense';
+import { transferWarning } from '../lib/transfer';
+import { maybePriorYearSales } from '../lib/accrual';
 
 export function Report() {
   const { state, settings } = useStore();
@@ -29,7 +31,7 @@ export function Report() {
     const txs = state.transactions
       .filter((t) => t.date.startsWith(`${year}-`))
       .sort((a, b) => a.date.localeCompare(b.date));
-    downloadText(`shinkoku-${year}-transactions.csv`, transactionsToCsv(txs));
+    void downloadText(`shinkoku-${year}-transactions.csv`, transactionsToCsv(txs));
   };
 
   const ft = settings.filingType;
@@ -53,6 +55,13 @@ export function Report() {
   const smallAssetOnWhite = ft === 'white' && yearTxs.some((t) => t.asset?.method === 'small');
   // 経費に計上したもののうち、所得控除の対象や個人の税金など経費にならない可能性があるもの
   const nonExpenses = yearTxs.filter((t) => nonExpenseWarning(t.description) !== null);
+  // カードの引き落とし・ATM・口座間の振替など、お金の移動を計上しているように見えるもの
+  const transfers = state.transactions.filter(
+    (t) => t.status === 'business' && t.date.startsWith(`${year}-`) && transferWarning(t.description, t.type) !== null,
+  );
+  // 発生日が入金日のままの1〜2月の入金(前年の売上の可能性)
+  const nextYearDeposits = maybePriorYearSales(state.transactions, year + 1).length;
+  const earlyDeposits = maybePriorYearSales(state.transactions, year).length;
   // 源泉徴収後の入金額(手取り)のまま計上しているように見える売上
   const possibleNetSales = state.transactions.filter(
     (t) =>
@@ -115,6 +124,30 @@ export function Report() {
             .join('、')}
           {nonExpenses.length > 3 && 'など'}
           )。国民年金・国民健康保険・生命保険料・ふるさと納税・医療費などは経費ではなく所得控除の対象で、所得税・住民税は経費になりません。「取引」タブで対象外にし、所得控除は「設定」に入力してください。
+        </p>
+      )}
+      {transfers.length > 0 && (
+        <p className="warn-box">
+          カードの引き落とし・ATM・口座間の振替のように見える取引が{transfers.length}件、計上されています(
+          {transfers
+            .slice(0, 3)
+            .map((t) => t.description)
+            .join('、')}
+          {transfers.length > 3 && 'など'}
+          )。カード明細も取り込んでいると経費が二重になります。「取引」タブで対象外にしてください。
+        </p>
+      )}
+      {nextYearDeposits > 0 && (
+        <p className="warn-box">
+          {year + 1}年1〜2月に入金された売上が{nextYearDeposits}件、{year + 1}年分になっています。{year}
+          年中に納品・提供を終えたものは{year}年分の売上です。「取引」タブで{year + 1}
+          年分を表示し、発生日を納品・提供を終えた日に直してください。
+        </p>
+      )}
+      {earlyDeposits > 0 && (
+        <p className="warn-box">
+          {year}年1〜2月に入金された売上が{earlyDeposits}件あり、発生日が入金日のままです。{year - 1}
+          年中に納品・提供を終えたものは{year - 1}年分の売上なので、「取引」タブで発生日を直してください。
         </p>
       )}
       {calc.smallAssetTotal > 3_000_000 && (
