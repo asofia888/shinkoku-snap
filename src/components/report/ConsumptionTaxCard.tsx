@@ -40,7 +40,7 @@ export function ConsumptionTaxCard({ ct }: { ct: ConsumptionTaxResult }) {
             <td>−{yen(ct.deduction).slice(1)}</td>
           </tr>
           <tr>
-            <td>消費税(国税・100円未満切捨て)</td>
+            <td>消費税(国税{!refund && '・100円未満切捨て'})</td>
             <td>{yen(ct.nationalTax)}</td>
           </tr>
           <tr>

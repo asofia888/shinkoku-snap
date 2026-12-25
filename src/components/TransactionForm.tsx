@@ -150,6 +150,7 @@ export function TransactionForm({ initial, onSave, onDelete, onClose }: Transact
       noInvoice: type === 'expense' && noInvoice ? true : undefined,
       withholding: withholdingToSave,
       paidDate: type === 'income' && paidDate ? paidDate : undefined,
+      importKey: initial?.importKey,
     });
   };
 

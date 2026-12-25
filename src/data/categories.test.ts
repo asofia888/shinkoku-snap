@@ -18,6 +18,11 @@ describe('guessCategory', () => {
     ['Udemy 講座', 'training'],
     ['商工会 年会費', 'dues'],
     ['Google Ads', 'advertising'],
+    ['クラウドワークス', 'outsourcing'],
+    ['さくらのクラウド', 'communication'],
+    ['Adobe', 'communication'],
+    ['OPENAI *CHATGPT', 'communication'],
+    ['Google Workspace', 'communication'],
   ])('%s → %s', (desc, id) => {
     expect(guessCategory(desc, 'expense')).toBe(id);
   });

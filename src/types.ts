@@ -28,6 +28,8 @@ export interface Transaction {
   withholding?: number;
   /** 入金日(収入のみ。YYYY-MM-DD)。銀行明細から取り込むと、発生日を直しても入金日はここに残る */
   paidDate?: string;
+  /** CSVから取り込んだときの明細の行(日付|金額|摘要)。編集しても変えず、再取込の重複判定に使う */
+  importKey?: string;
 }
 
 /**

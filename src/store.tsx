@@ -152,6 +152,7 @@ function sanitizeTx(raw: unknown): Transaction | null {
         ? Math.round(t.withholding)
         : undefined,
     paidDate: t.type === 'income' && isIsoDate(t.paidDate) ? t.paidDate : undefined,
+    importKey: typeof t.importKey === 'string' && t.importKey ? t.importKey : undefined,
   };
 }
 
