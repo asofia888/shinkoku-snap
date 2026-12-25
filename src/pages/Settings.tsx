@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { sanitizeState, useStore } from '../store';
 import { FILING_LABEL, FILING_TYPES, FilingType } from '../types';
-import { makeDemoData } from '../lib/demo';
+import { makeDemoData, unsetOnly } from '../lib/demo';
 import { readFileText } from '../lib/csv';
 import { downloadBackup } from '../lib/backup';
 import { fullDate, isoDate } from '../lib/format';
@@ -57,16 +57,23 @@ export function Settings() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadDemo = () => {
-    if (state.transactions.length > 0 && !confirm('サンプルデータを追加します。よろしいですか?')) return;
+    const hasOwnData = state.transactions.length > 0 || Object.keys(state.yearSettings).length > 0;
+    if (
+      hasOwnData &&
+      !confirm(
+        `入力済みのデータに、${state.year}年分のサンプルの取引を追加します(税額の計算に混ざります。入力済みの設定の金額は変えません)。よろしいですか?`,
+      )
+    )
+      return;
     const demo = makeDemoData(state.year);
     actions.addTxs(demo.transactions);
-    actions.patchSettings(demo.settings);
+    actions.patchSettings(unsetOnly(demo.settings, s));
     alert(`${demo.transactions.length}件のサンプル取引を追加しました。`);
   };
 
-  const exportJson = () => {
-    downloadBackup(state);
-    actions.markBackedUp();
+  const exportJson = async () => {
+    if (await downloadBackup(state)) actions.markBackedUp();
+    else alert('バックアップは保存されていません。共有シートで「ファイルに保存」などを選んでください。');
   };
 
 
@@ -606,7 +613,7 @@ export function Settings() {
           <button className="btn ghost" onClick={loadDemo}>
             サンプルデータを読み込む
           </button>
-          <button className="btn ghost" onClick={exportJson}>
+          <button className="btn ghost" onClick={() => void exportJson()}>
             バックアップを書き出す(JSON)
           </button>
           <button className="btn ghost" onClick={() => fileRef.current?.click()}>

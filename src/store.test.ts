@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { reducer, sanitizeState, settingsFor, State, yearSettingsFor } from './store';
+import { reducer, sanitizeState, settingsFor, State, stateFromOtherTab, yearSettingsFor } from './store';
+import { makeDemoData, unsetOnly } from './lib/demo';
+import { tx } from './test/factory';
 import { DEFAULT_YEAR_SETTINGS, EMPTY_BALANCE } from './types';
 
 const emptyState = (patch: Partial<State> = {}): State => ({
@@ -47,6 +49,18 @@ describe('sanitizeState', () => {
     expect(s.transactions.map((t) => t.withholding)).toEqual([10_210, undefined, undefined, undefined]);
   });
 
+  it('入金日は収入で、日付の形式が正しい場合だけ残す', () => {
+    const base = { date: '2026-12-20', amount: 1000 };
+    const s = sanitizeState({
+      transactions: [
+        { ...base, id: 'a', type: 'income', paidDate: '2027-01-29' },
+        { ...base, id: 'b', type: 'income', paidDate: 'x' },
+        { ...base, id: 'c', type: 'expense', paidDate: '2027-01-29' },
+      ],
+    });
+    expect(s.transactions.map((t) => t.paidDate)).toEqual(['2027-01-29', undefined, undefined]);
+  });
+
   it('事業税の税率・専従者の人数・資産の除却日を検証する', () => {
     const s = sanitizeState({
       transactions: [
@@ -84,6 +98,27 @@ describe('sanitizeState', () => {
       aiCategorization: true,
     });
     expect(sanitizeState(JSON.parse(JSON.stringify(state)))).toEqual(state);
+  });
+});
+
+describe('ほかのタブの変更の取り込み', () => {
+  it('データを取り込み、表示中の年分はそのままにする', () => {
+    const raw = JSON.stringify(emptyState({ transactions: [tx({ date: '2025-04-01', amount: 1000 })], year: 2025 }));
+    const s = stateFromOtherTab(raw, 2026);
+    expect(s?.transactions).toHaveLength(1);
+    expect(s?.year).toBe(2026);
+  });
+
+  it('消えた・壊れたデータでは置き換えない', () => {
+    for (const raw of [null, '', '{broken', 'null', '{}']) expect(stateFromOtherTab(raw, 2026)).toBeNull();
+  });
+});
+
+describe('サンプルデータの設定', () => {
+  it('入力済みの金額は上書きしない', () => {
+    const { settings } = makeDemoData(2026);
+    expect(unsetOnly(settings, DEFAULT_YEAR_SETTINGS)).toEqual(settings);
+    expect(unsetOnly(settings, { ...DEFAULT_YEAR_SETTINGS, socialInsurance: 300_000 })).toEqual({});
   });
 });
 

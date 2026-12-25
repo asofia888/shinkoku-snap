@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tx } from '../test/factory';
-import { defaultAmountMode, excludeDuplicates, parseCsv, rowType, splitRefunds } from './csv';
+import { defaultAmountMode, downloadText, excludeDuplicates, parseCsv, rowType, splitRefunds } from './csv';
 
 describe('parseCsv', () => {
   it('日付・摘要・金額の列を推測する', () => {
@@ -78,5 +78,26 @@ describe('excludeDuplicates', () => {
       tx({ date: '2026-04-25', amount: 100_000, withholding: 10_210, type: 'income', description: 'ｶ)ﾃｯｸﾗﾎﾞ' }),
     ];
     expect(excludeDuplicates(rows, existing).duplicates).toBe(1);
+  });
+
+  it('発生日を前年に直した売上も、入金日で突き合わせて二重に取り込まない', () => {
+    const rows = [{ date: '2027-01-29', description: 'ｶ)ﾃｯｸﾗﾎﾞ', amount: 110_000 }];
+    const existing = [
+      tx({ date: '2026-12-20', paidDate: '2027-01-29', amount: 110_000, type: 'income', description: 'ｶ)ﾃｯｸﾗﾎﾞ' }),
+    ];
+    expect(excludeDuplicates(rows, existing).duplicates).toBe(1);
+  });
+});
+
+describe('downloadText(iPhoneの共有シート)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stub = (share: () => Promise<void>) =>
+    vi.stubGlobal('navigator', { userAgent: 'iPhone', canShare: () => true, share });
+
+  it('共有できたら true、キャンセルしたら false', async () => {
+    stub(() => Promise.resolve());
+    expect(await downloadText('a.json', '{}')).toBe(true);
+    stub(() => Promise.reject(new DOMException('canceled', 'AbortError')));
+    expect(await downloadText('a.json', '{}')).toBe(false);
   });
 });

@@ -325,11 +325,22 @@ describe('computeTax', () => {
       expect(r.lossToCarry).toBe(0);
     });
 
-    it('総所得金額から引ききれない純損失は株式等の所得から差し引き、残りは翌年へ', () => {
+    it('総所得金額から引ききれない純損失は、株式等の所得からは差し引かずに翌年へ繰り越す', () => {
       const r = computeTax([sales(5_000_000)], settings({ carriedLoss: 7_000_000, stockGains: 1_000_000 }), 2026);
-      expect(r.lossCarryforward).toBe(6_000_000);
-      expect(r.stockTaxable).toBe(0);
-      expect(r.lossToCarry).toBe(1_000_000);
+      expect(r.lossCarryforward).toBe(5_000_000);
+      expect(r.taxableIncome).toBe(0);
+      // 合計所得金額600万円 → 基礎控除67万円は株式等の所得から差し引ける
+      expect(r.stockTaxable).toBe(330_000);
+      expect(r.lossToCarry).toBe(2_000_000);
+    });
+
+    it('株式等の所得だけの年は、純損失を差し引かない(所得税・住民税とも)', () => {
+      const without = computeTax([], settings({ stockGains: 5_000_000 }), 2026);
+      const r = computeTax([], settings({ stockGains: 5_000_000, carriedLoss: 3_000_000 }), 2026);
+      expect(r.lossCarryforward).toBe(0);
+      expect(r.stockTax).toBe(649_500); // (500万円−基礎控除67万円)×15%
+      expect(r.residentTax).toBe(without.residentTax);
+      expect(r.lossToCarry).toBe(3_000_000);
     });
 
     it('上場株式等の譲渡損失は配当と通算した残りを繰り越し、翌年の株式等の所得から差し引く', () => {

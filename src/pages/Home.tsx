@@ -36,6 +36,11 @@ export function Home({ onNavigate }: HomeProps) {
 
   const refund = calc.finalTax < 0;
 
+  const exportBackup = async () => {
+    if (await downloadBackup(state)) actions.markBackedUp();
+    else alert('バックアップは保存されていません。共有シートで「ファイルに保存」などを選んでください。');
+  };
+
   return (
     <div className="page">
       <header className="page-head">
@@ -93,10 +98,7 @@ export function Home({ onNavigate }: HomeProps) {
           </p>
           <button
             className="btn ghost small"
-            onClick={() => {
-              downloadBackup(state);
-              actions.markBackedUp();
-            }}
+            onClick={() => void exportBackup()}
           >
             バックアップを書き出す
           </button>

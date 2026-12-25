@@ -187,7 +187,8 @@ export function excludeDuplicates(
   const remaining = new Map<string, number>();
   for (const t of existing) {
     // 源泉徴収を入力した収入は額面で登録されているので、明細の入金額(手取り)と突き合わせる
-    const k = txKey(t.date, t.amount - (t.withholding ?? 0), t.description);
+    // 発生日を直した売上も、明細の日付(入金日)で突き合わせる
+    const k = txKey(t.paidDate ?? t.date, t.amount - (t.withholding ?? 0), t.description);
     remaining.set(k, (remaining.get(k) ?? 0) + 1);
   }
   const fresh: ParsedRow[] = [];
@@ -213,7 +214,7 @@ export async function readFileText(file: File): Promise<string> {
 const STATUS_LABEL: Record<string, string> = { pending: '未仕分け', business: '計上', private: '対象外' };
 
 export function transactionsToCsv(transactions: Transaction[]): string {
-  const header = ['日付', '種別', '摘要', '金額', '源泉徴収税額', '勘定科目', '状態', '事業按分(%)', '減価償却', 'メモ'];
+  const header = ['日付', '種別', '摘要', '金額', '源泉徴収税額', '勘定科目', '状態', '事業按分(%)', '減価償却', 'メモ', '入金日'];
   const lines = transactions.map((t) =>
     [
       t.date,
@@ -226,6 +227,7 @@ export function transactionsToCsv(transactions: Transaction[]): string {
       t.type === 'expense' ? t.businessRatio : 100,
       t.asset ? assetLabel(t.asset) : '',
       `"${(t.memo ?? '').replace(/"/g, '""')}"`,
+      t.paidDate ?? '',
     ].join(','),
   );
   // BOM付きでExcelの文字化けを防ぐ
@@ -237,13 +239,21 @@ function isIOS(): boolean {
   return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
 
-export function downloadText(filename: string, text: string, mime = 'text/csv'): void {
+/**
+ * ファイルとして保存する。保存(iOSでは共有)を最後まで行えば true、共有をキャンセル・失敗したら false。
+ * リンクからのダウンロードは結果がわからないため、開始できれば true とする
+ */
+export async function downloadText(filename: string, text: string, mime = 'text/csv'): Promise<boolean> {
   const blob = new Blob([text], { type: `${mime};charset=utf-8` });
   // iOS(特にホーム画面に追加したアプリ)ではダウンロードリンクが動かないことがあるため、共有シートから「ファイルに保存」してもらう
   const file = new File([blob], filename, { type: blob.type });
   if (isIOS() && navigator.canShare?.({ files: [file] })) {
-    navigator.share({ files: [file], title: filename }).catch(() => undefined);
-    return;
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return true;
+    } catch {
+      return false;
+    }
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -254,4 +264,5 @@ export function downloadText(filename: string, text: string, mime = 'text/csv'):
   a.remove();
   // すぐに解放するとダウンロードが始まる前に失敗するブラウザがあるため、少し待ってから解放する
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return true;
 }

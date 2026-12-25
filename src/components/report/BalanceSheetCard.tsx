@@ -66,12 +66,12 @@ export function BalanceSheetCard({ calc }: { calc: TaxResult }) {
         事業用と個人のお金を分けていない前提で、売上の入金は「事業主貸」、経費の支払いは「事業主借」として記帳しています。取引は発生した日(売上は請求・納品の日)で登録し、期首・期末の残高は「設定」タブで入力してください。この帳簿が正規の簿記の要件を満たすかは、税務署や税理士に確認してください。
       </p>
       <div className="report-actions no-print">
-        <button className="btn ghost" onClick={() => downloadText(`shinkoku-${year}-journal.csv`, journalToCsv(journal))}>
+        <button className="btn ghost" onClick={() => void downloadText(`shinkoku-${year}-journal.csv`, journalToCsv(journal))}>
           仕訳帳CSV
         </button>
         <button
           className="btn ghost"
-          onClick={() => downloadText(`shinkoku-${year}-ledger.csv`, ledgerToCsv(journal, settings, year, transactions))}
+          onClick={() => void downloadText(`shinkoku-${year}-ledger.csv`, ledgerToCsv(journal, settings, year, transactions))}
         >
           総勘定元帳CSV
         </button>
