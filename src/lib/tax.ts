@@ -1,7 +1,8 @@
 import { Asset, EMPTY_BALANCE, FilingType, Settings, Transaction, YearBalances } from '../types';
 import { depreciationFor } from './depreciation';
 import { DeductionItem, dependentIncomeLimit, incomeTaxOf, specificRelativeDeduction, spouseDeduction } from './taxTables';
-import { computeResidentTax, ResidentTaxResult } from './residentTax';
+import { computeNhi, NhiResult } from './nhi';
+import { computeResidentTax, residentBasic, ResidentTaxResult } from './residentTax';
 import { lifeInsuranceDeductions } from './lifeInsurance';
 
 export type { DeductionItem } from './taxTables';
@@ -109,6 +110,8 @@ export interface TaxResult {
   resident: ResidentTaxResult;
   /** 個人事業税の概算(設定の業種の税率) */
   businessTax: number;
+  /** 翌年度の国民健康保険料の概算(加入していない・料率が未入力なら null) */
+  nhi: NhiResult | null;
   monthlyIncome: number[];
   monthlyExpense: number[];
 }
@@ -454,6 +457,19 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
   // 個人事業税の概算: (青色申告特別控除前の所得−白色の事業専従者控除−事業主控除290万円)×業種の税率
   const businessTax = Math.floor((Math.max(0, profit - familyDeduction - 2_900_000) * settings.businessTaxRate) / 100);
 
+  const nhi = computeNhi(
+    settings.nhi,
+    {
+      income: incomeForLimits,
+      basicDeduction: residentBasic(totalIncome),
+      // 白色は事業専従者控除、青色は経費にした専従者給与
+      addBack: familyDeduction + (byCat.get('family_salary') ?? 0),
+      // 給与所得者等の数に入るのは、給与収入が55万円を超える人
+      salaried: salaryRevenue > 550_000,
+    },
+    year,
+  );
+
   const expensesByCategory = [...byCat.entries()]
     .map(([category, amount]) => ({ category, amount }))
     .sort((a, b) => b.amount - a.amount);
@@ -503,6 +519,7 @@ export function computeTax(transactions: Transaction[], settings: Settings, year
     residentTax: resident.total,
     resident,
     businessTax,
+    nhi,
     monthlyIncome,
     monthlyExpense,
   };

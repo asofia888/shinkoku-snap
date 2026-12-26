@@ -136,6 +136,11 @@ export function Home({ onNavigate }: HomeProps) {
           </span>
           {calc.businessTax > 0 && <span>個人事業税(概算) {yen(calc.businessTax)}</span>}
           {ct.method && <span>消費税(概算) {yen(ct.total)}</span>}
+          {calc.nhi && (
+            <span>
+              国民健康保険料({calc.nhi.fiscalYear}年度の概算) {yen(calc.nhi.total)}
+            </span>
+          )}
         </div>
         <button className="tax-card-link" onClick={() => onNavigate('report')}>
           計算の内訳を見る →

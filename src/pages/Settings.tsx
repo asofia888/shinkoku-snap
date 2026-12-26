@@ -18,6 +18,7 @@ import { lifeInsuranceDeductions } from '../lib/lifeInsurance';
 import { defaultTaxYear } from '../lib/deadlines';
 import { NumField } from '../components/NumField';
 import { BalanceFields } from '../components/BalanceFields';
+import { NhiFields } from '../components/NhiFields';
 import { YearSelect } from '../components/YearSelect';
 
 /** 個人事業税の税率と主な業種 */
@@ -118,7 +119,7 @@ export function Settings() {
       {carriedFrom !== null && (
         <p className="warn-box">
           {state.year}年分の設定はまだありません。{carriedFrom}
-          年分から申告区分・家族・消費税の設定だけを引き継いで表示しています(金額は0円)。内容を確認して入力すると、{state.year}
+          年分から申告区分・家族・消費税・国民健康保険の設定だけを引き継いで表示しています(金額は0円)。内容を確認して入力すると、{state.year}
           年分の設定として保存されます。
         </p>
       )}
@@ -517,6 +518,11 @@ export function Settings() {
         <p className="help">
           事業主控除290万円を差し引いて概算します。プログラマー・ライターなど業種の判断が分かれる場合は、都道府県税事務所に確認してください。
         </p>
+      </div>
+
+      <div className="card">
+        <h3>国民健康保険料(翌年度の概算)</h3>
+        <NhiFields calc={calc} />
       </div>
 
       <div className="card">

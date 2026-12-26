@@ -56,7 +56,7 @@ export interface ResidentTaxResult {
 const floor1000 = (n: number) => Math.floor(Math.max(0, n) / 1000) * 1000;
 
 /** 住民税の基礎控除 */
-function residentBasic(totalIncome: number): number {
+export function residentBasic(totalIncome: number): number {
   if (totalIncome <= 24_000_000) return 430_000;
   if (totalIncome <= 24_500_000) return 290_000;
   if (totalIncome <= 25_000_000) return 150_000;

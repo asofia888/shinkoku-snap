@@ -1302,3 +1302,31 @@ select {
 .year-note {
   margin: -6px 2px 0;
 }
+
+.bal-row.nhi-row {
+  grid-template-columns: minmax(0, 1fr) 64px 76px 76px;
+}
+
+.field .nhi-row input {
+  padding: 8px 6px;
+  font-size: 14px;
+}
+
+.nhi-add {
+  margin: 4px 0 10px;
+}
+
+.nhi-member {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+}
+
+.nhi-member-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
