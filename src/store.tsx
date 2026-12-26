@@ -6,6 +6,14 @@ import {
   DEFAULT_YEAR_SETTINGS,
   EMPTY_BALANCE,
   FILING_TYPES,
+  NHI_AGE_LABEL,
+  NHI_INCOME_LABEL,
+  NhiAge,
+  NhiIncomeType,
+  NhiMember,
+  NhiPart,
+  NhiRate,
+  NhiSettings,
   Settings,
   TaxClass,
   Transaction,
@@ -56,6 +64,7 @@ export function yearSettingsFor(yearSettings: Record<string, YearSettings>, year
     out[k] = from[k];
   };
   CARRY_OVER_KEYS.forEach(copy);
+  out.nhi = { ...from.nhi, members: from.nhi.members.map((m) => ({ ...m, income: 0 })) };
   return out;
 }
 
@@ -183,6 +192,38 @@ function sanitizeBalances(raw: unknown): Record<string, YearBalances> {
   return out;
 }
 
+function sanitizeNhi(raw: unknown): NhiSettings {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const rawRates = (typeof r.rates === 'object' && r.rates !== null ? r.rates : {}) as Record<string, unknown>;
+  const rate = (part: NhiPart): NhiRate => {
+    const v = (typeof rawRates[part] === 'object' && rawRates[part] !== null ? rawRates[part] : {}) as Record<string, unknown>;
+    return {
+      rate: isAmount(v.rate) ? Math.min(100, v.rate) : 0,
+      perCapita: isAmount(v.perCapita) ? Math.round(v.perCapita) : 0,
+      perHousehold: isAmount(v.perHousehold) ? Math.round(v.perHousehold) : 0,
+    };
+  };
+  const members = (Array.isArray(r.members) ? (r.members as unknown[]) : []).slice(0, 10).flatMap((m): NhiMember[] => {
+    if (typeof m !== 'object' || m === null) return [];
+    const { age, incomeType, income } = m as Record<string, unknown>;
+    if (typeof age !== 'string' || !Object.keys(NHI_AGE_LABEL).includes(age)) return [];
+    const type = typeof incomeType === 'string' && Object.keys(NHI_INCOME_LABEL).includes(incomeType) ? incomeType : 'none';
+    return [
+      {
+        age: age as NhiAge,
+        incomeType: type as NhiIncomeType,
+        income: type !== 'none' && isAmount(income) ? Math.round(income) : 0,
+      },
+    ];
+  });
+  return {
+    enabled: r.enabled === true,
+    selfCare: r.selfCare === true,
+    members,
+    rates: { medical: rate('medical'), support: rate('support'), care: rate('care'), child: rate('child') },
+  };
+}
+
 /** 既定値と同じ型の値だけを採用する(古いバックアップや不正な値への対策) */
 function sanitizeYearSettings(raw: unknown): YearSettings {
   const out: YearSettings = { ...DEFAULT_YEAR_SETTINGS };
@@ -205,6 +246,7 @@ function sanitizeYearSettings(raw: unknown): YearSettings {
   out.specificRelativeIncomes = Array.isArray(r.specificRelativeIncomes)
     ? r.specificRelativeIncomes.filter(isAmount).slice(0, 10)
     : [];
+  out.nhi = sanitizeNhi(r.nhi);
   return out;
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { reducer, sanitizeState, settingsFor, State, stateFromOtherTab, yearSettingsFor } from './store';
 import { makeDemoData, unsetOnly } from './lib/demo';
 import { tx } from './test/factory';
-import { DEFAULT_YEAR_SETTINGS, EMPTY_BALANCE } from './types';
+import { DEFAULT_NHI, DEFAULT_YEAR_SETTINGS, EMPTY_BALANCE } from './types';
 
 const emptyState = (patch: Partial<State> = {}): State => ({
   transactions: [],
@@ -160,6 +160,30 @@ describe('年分ごとの設定', () => {
     expect(next.yearSettings['2026']).not.toHaveProperty('balances');
     expect(next.balances).toBe(balances);
     expect(next.aiCategorization).toBe(true);
+  });
+
+  it('国民健康保険は加入者と料率を引き継ぎ、加入者の所得は0円にする', () => {
+    const medical = { rate: 7.51, perCapita: 47_600, perHousehold: 0 };
+    const nhi = {
+      ...DEFAULT_NHI,
+      enabled: true,
+      members: [{ age: 'care' as const, incomeType: 'salary' as const, income: 900_000 }],
+      rates: { ...DEFAULT_NHI.rates, medical },
+    };
+    const next = yearSettingsFor({ '2025': { ...DEFAULT_YEAR_SETTINGS, nhi } }, 2026).nhi;
+    expect(next).toEqual({ ...nhi, members: [{ age: 'care', incomeType: 'salary', income: 0 }] });
+  });
+
+  it('国民健康保険の不正な値を補正する(以前のバックアップにはない)', () => {
+    const of = (nhi: unknown) => sanitizeState({ transactions: [], yearSettings: { '2026': { nhi } } }).yearSettings['2026'].nhi;
+    expect(of(undefined)).toEqual(DEFAULT_NHI);
+    const r = of({
+      enabled: true,
+      members: [{ age: 'x' }, null, { age: 'care', incomeType: 'y', income: 5 }],
+      rates: { medical: { rate: -1, perCapita: 47_600, perHousehold: 'a' } },
+    });
+    expect(r.members).toEqual([{ age: 'care', incomeType: 'none', income: 0 }]);
+    expect(r.rates.medical).toEqual({ rate: 0, perCapita: 47_600, perHousehold: 0 });
   });
 
   it('残高だけの変更では年分の設定を作らない', () => {

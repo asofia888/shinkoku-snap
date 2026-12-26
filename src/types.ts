@@ -139,6 +139,74 @@ export interface YearBalances {
   closing: BalanceItems;
 }
 
+/** 国民健康保険料の区分: 医療分・後期高齢者支援金分・介護分・子ども・子育て支援金分 */
+export const NHI_PARTS = ['medical', 'support', 'care', 'child'] as const;
+export type NhiPart = (typeof NHI_PARTS)[number];
+
+export const NHI_PART_LABEL: Record<NhiPart, string> = {
+  medical: '医療分',
+  support: '後期高齢者支援金分',
+  care: '介護分(40〜64歳)',
+  child: '子ども・子育て支援金分',
+};
+
+/** 市区町村の料率 */
+export interface NhiRate {
+  /** 所得割(%) */
+  rate: number;
+  /** 均等割(1人あたり・円) */
+  perCapita: number;
+  /** 平等割(1世帯あたり・円) */
+  perHousehold: number;
+}
+
+export type NhiRates = Record<NhiPart, NhiRate>;
+
+export type NhiAge = 'preschool' | 'under18' | 'adult' | 'care';
+
+export const NHI_AGE_LABEL: Record<NhiAge, string> = {
+  preschool: '未就学児',
+  under18: '小学生〜18歳になる年度末まで',
+  adult: '18〜39歳・65〜74歳',
+  care: '40〜64歳',
+};
+
+/** familyWorker: 事業専従者として受け取った給与(軽減の判定では所得に含めない) */
+export type NhiIncomeType = 'none' | 'salary' | 'familyWorker' | 'other';
+
+export const NHI_INCOME_LABEL: Record<NhiIncomeType, string> = {
+  none: '所得なし',
+  salary: '給与・年金の所得がある',
+  familyWorker: '専従者給与だけがある',
+  other: 'その他の所得がある',
+};
+
+export interface NhiMember {
+  age: NhiAge;
+  incomeType: NhiIncomeType;
+  /** 合計所得金額 */
+  income: number;
+}
+
+export interface NhiSettings {
+  /** 国民健康保険に加入している */
+  enabled: boolean;
+  /** 本人が40〜64歳 */
+  selfCare: boolean;
+  /** 本人以外の加入者 */
+  members: NhiMember[];
+  rates: NhiRates;
+}
+
+const NO_NHI_RATE: NhiRate = { rate: 0, perCapita: 0, perHousehold: 0 };
+
+export const DEFAULT_NHI: NhiSettings = {
+  enabled: false,
+  selfCare: false,
+  members: [],
+  rates: { medical: NO_NHI_RATE, support: NO_NHI_RATE, care: NO_NHI_RATE, child: NO_NHI_RATE },
+};
+
 /** 年分ごとの設定(申告区分・所得・控除・消費税など) */
 export interface YearSettings {
   filingType: FilingType;
@@ -225,6 +293,8 @@ export interface YearSettings {
   ctSimplifiedType: number;
   /** 2年前(基準期間)の事業の収入金額。0なら登録済みの取引から集計する(アプリに取引がない年のため) */
   baseYearRevenue: number;
+  /** 国民健康保険料の概算 */
+  nhi: NhiSettings;
 }
 
 /** ある年分の計算に使う設定(その年分の設定+すべての年分で共通の設定) */
@@ -237,7 +307,7 @@ export interface Settings extends YearSettings {
 
 /**
  * 設定のない年分を表示するとき、近い年分から引き継ぐ項目(申告区分・家族・消費税の届出など、毎年変わりにくいもの)。
- * 金額は年分ごとに異なるため引き継がない。
+ * 金額は年分ごとに異なるため引き継がない(国民健康保険は、加入者と料率を引き継ぎ、加入者の所得は0円にする)。
  */
 export const CARRY_OVER_KEYS = [
   'filingType',
@@ -254,6 +324,7 @@ export const CARRY_OVER_KEYS = [
   'businessTaxRate',
   'familySpouseWorker',
   'familyWorkers',
+  'nhi',
 ] as const satisfies readonly (keyof YearSettings)[];
 
 export const DEFAULT_YEAR_SETTINGS: YearSettings = {
@@ -302,6 +373,7 @@ export const DEFAULT_YEAR_SETTINGS: YearSettings = {
   ctMethod: 'special',
   ctSimplifiedType: 5,
   baseYearRevenue: 0,
+  nhi: DEFAULT_NHI,
 };
 
 export const DEFAULT_SETTINGS: Settings = { ...DEFAULT_YEAR_SETTINGS, balances: {}, aiCategorization: false };

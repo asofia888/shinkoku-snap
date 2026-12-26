@@ -8,6 +8,7 @@ import { downloadText, transactionsToCsv } from '../lib/csv';
 import { YearSelect } from '../components/YearSelect';
 import { ConsumptionTaxCard } from '../components/report/ConsumptionTaxCard';
 import { BalanceSheetCard } from '../components/report/BalanceSheetCard';
+import { NhiCard } from '../components/report/NhiCard';
 import { FormGuideCard } from '../components/report/FormGuideCard';
 import { assetLabel, FILING_LABEL } from '../types';
 import { roundGrossFromNet } from '../lib/withholding';
@@ -498,6 +499,8 @@ export function Report() {
           </tbody>
         </table>
       </div>
+
+      {calc.nhi && <NhiCard nhi={calc.nhi} />}
 
       {doubleEntry && <BalanceSheetCard calc={calc} />}
 
